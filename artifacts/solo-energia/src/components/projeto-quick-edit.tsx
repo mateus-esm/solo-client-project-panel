@@ -34,7 +34,6 @@ import {
   type InternalProject,
   type StageId,
   type Technician,
-  type WhatsappContexto,
 } from "@/lib/internal-api";
 
 type Aba = "dados" | "formulario" | "notificar";
@@ -100,9 +99,13 @@ export function ProjetoQuickEdit({
     queryKey: ["internal-technicians"],
     queryFn: () => api.get<Technician[]>("/internal/technicians"),
   });
-  const { data: whatsappContexto } = useQuery<WhatsappContexto>({
-    queryKey: ["whatsapp-contexto", projectId],
-    queryFn: () => api.get<WhatsappContexto>(`/internal/whatsapp/${projectId}/contexto`),
+  const {
+    data: clientIntakeLink,
+    isLoading: isLoadingClientIntakeLink,
+    isError: isClientIntakeLinkError,
+  } = useQuery<{ url: string }>({
+    queryKey: ["client-intake-link", projectId],
+    queryFn: () => api.get<{ url: string }>(`/internal/projects/${projectId}/client-intake/link`),
     enabled: projectId !== null && aba === "formulario",
   });
 
@@ -393,17 +396,28 @@ export function ProjetoQuickEdit({
                 id="client-intake-link"
                 className="mt-2 text-xs"
                 readOnly
-                value={whatsappContexto?.contexto.linkFormulario ?? ""}
-                placeholder="Carregando link…"
+                value={clientIntakeLink?.url ?? ""}
+                placeholder={
+                  isLoadingClientIntakeLink
+                    ? "Gerando link…"
+                    : isClientIntakeLinkError
+                      ? "Não foi possível gerar o link"
+                      : "Link indisponível"
+                }
                 onFocus={(event) => event.target.select()}
               />
+              {isClientIntakeLinkError && (
+                <p className="text-xs text-destructive mt-2">
+                  Não foi possível carregar o link. Feche e abra esta aba novamente para tentar de novo.
+                </p>
+              )}
             </div>
             <Button
               variant="outline"
-              disabled={!whatsappContexto?.contexto.linkFormulario}
+              disabled={!clientIntakeLink?.url}
               onClick={async () => {
                 try {
-                  await navigator.clipboard.writeText(whatsappContexto!.contexto.linkFormulario);
+                  await navigator.clipboard.writeText(clientIntakeLink!.url);
                   toast({ title: "Link copiado", description: "Cole o link na conversa com o cliente." });
                 } catch {
                   toast({ title: "Não foi possível copiar", description: "Selecione o link acima e copie manualmente.", variant: "destructive" });
@@ -444,6 +458,7 @@ export function ProjetoQuickEdit({
             projectId={projectId}
             initialTemplateCode={enviandoFormulario ? "PRJ-01" : undefined}
             initialDestinationId={enviandoFormulario ?? undefined}
+            forceClientIntakeMessage={Boolean(enviandoFormulario)}
             invalidateKeys={[["internal-projects"], ["internal-project-quick", projectId]]}
           />
         )}

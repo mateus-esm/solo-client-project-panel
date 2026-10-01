@@ -240,6 +240,28 @@ router.get("/projects/:id", async (req, res) => {
   }
 });
 
+router.get("/projects/:id/client-intake/link", async (req, res) => {
+  try {
+    const projectId = parseInt(req.params.id, 10);
+    if (!Number.isInteger(projectId) || projectId <= 0) {
+      res.status(400).json({ message: "ID inválido" });
+      return;
+    }
+    const [project] = await db
+      .select({ id: projectsTable.id })
+      .from(projectsTable)
+      .where(eq(projectsTable.id, projectId));
+    if (!project) {
+      res.status(404).json({ message: "Projeto não encontrado" });
+      return;
+    }
+    res.json({ url: getClientIntakeUrl(projectId) });
+  } catch (err) {
+    req.log.error({ err }, "Failed to create client intake link");
+    res.status(500).json({ message: "Não foi possível gerar o link do formulário" });
+  }
+});
+
 router.post("/projects/:id/client-intake/invite", async (req, res) => {
   try {
     const projectId = parseInt(req.params.id, 10);

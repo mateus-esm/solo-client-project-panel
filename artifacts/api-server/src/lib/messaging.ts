@@ -235,7 +235,7 @@ export function getClientIntakeUrl(projectId: number): string {
 export function buildClientIntakeInviteText(clientName: string, projectId: number): string {
   const firstName = clientName.split(" ")[0];
   const intakeUrl = getClientIntakeUrl(projectId);
-  return `Olá, ${firstName}!\n\nPrecisamos de algumas informações e documentos para preparar o projeto elétrico da sua instalação.\n\nPreencha sua ficha pelo portal: ${intakeUrl}\n\nO acesso é feito com o seu e-mail cadastrado e um código de verificação.\n\n— Equipe Solo Energia`;
+  return `Olá, ${firstName}!\n\nPrecisamos de algumas informações e documentos para preparar o projeto elétrico da sua instalação.\n\nAcesse o formulário diretamente por este link: ${intakeUrl}\n\nEntre com o seu e-mail cadastrado e informe o código de verificação que receber. Depois, preencha e envie os dados e documentos.\n\n— Equipe Solo Energia`;
 }
 
 export function buildMessageWhatsAppText(clientName: string, title: string, body: string): string {

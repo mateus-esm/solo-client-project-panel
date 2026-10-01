@@ -51,11 +51,19 @@ interface Props {
   projectId: number;
   initialTemplateCode?: string;
   initialDestinationId?: string;
+  /** Garante que PRJ-01 leve o cliente direto ao formulário, mesmo se houver cópia antiga salva. */
+  forceClientIntakeMessage?: boolean;
   /** Chaves a invalidar depois de criar grupo (o item-ação do checklist muda). */
   invalidateKeys?: unknown[][];
 }
 
-export function NotificarWhatsApp({ projectId, initialTemplateCode, initialDestinationId, invalidateKeys = [] }: Props) {
+export function NotificarWhatsApp({
+  projectId,
+  initialTemplateCode,
+  initialDestinationId,
+  forceClientIntakeMessage = false,
+  invalidateKeys = [],
+}: Props) {
   const { toast } = useToast();
   const queryClient = useQueryClient();
 
@@ -120,9 +128,20 @@ export function NotificarWhatsApp({ projectId, initialTemplateCode, initialDesti
     const selected = catalogo.templates.find((t) => t.code === initialTemplateCode);
     if (selected) {
       initializedTemplate.current = true;
-      escolherTemplate(selected);
+      escolherTemplate(
+        forceClientIntakeMessage && selected.code === "PRJ-01"
+          ? {
+              ...selected,
+              vars: [
+                { key: "nome", label: "Nome do cliente", auto: "primeiroNome" },
+                { key: "linkFormulario", label: "Link do formulário", auto: "linkFormulario" },
+              ],
+              body: `Olá, {{nome}}! ☀️\n\nPara prepararmos o projeto elétrico da sua instalação, preencha o formulário diretamente pelo link abaixo:\n\n🔗 {{linkFormulario}}\n\nEntre com o seu e-mail cadastrado e informe o código de verificação que receber. Você pode salvar e continuar depois.\n\n— Equipe Solo Energia`,
+            }
+          : selected,
+      );
     }
-  }, [initialTemplateCode, ctx, catalogo]);
+  }, [initialTemplateCode, ctx, catalogo, forceClientIntakeMessage]);
 
   // Enquanto o operador não editar o texto à mão, ele acompanha as variáveis.
   useEffect(() => {
