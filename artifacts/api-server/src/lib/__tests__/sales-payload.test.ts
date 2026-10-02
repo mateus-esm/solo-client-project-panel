@@ -149,6 +149,43 @@ const PAYLOAD_COMPLETO = {
   },
 };
 
+/** Payload atual do n8n, com identificadores e dados de teste não pessoais. */
+const PAYLOAD_N8N_ATUAL = {
+  event: "deal_won",
+  button: "ganho!",
+  source: "n8n",
+  table_id: "pipeline-test",
+  record_id: "record-test-42",
+  triggered_by: { id_user: 7, name: "Operador de teste" },
+  data: {
+    id: "deal-test-42",
+    name: "Projeto solar de teste",
+    value: "R$ 42.500,00",
+    estagio: "Ganho",
+    close_date: "2026-10-02",
+    phone: "+55 85 90000-0000",
+    email: "cliente@example.test",
+    observations: "Payload de teste",
+    pipeline: "pipeline-test",
+    responsavel: { name: "Consultor de teste", email: "consultor@example.test" },
+    lead: { name: "Cliente de teste", email: "lead@example.test" },
+    campos: {
+      consumo_medio_kwh: "850",
+      valor_medio_r: "720,00",
+      tipo_de_telhado: "Cerâmica",
+      endereco_da_propriedade: "Rua Exemplo, 100",
+      geracao_estimada_kwh: "1100",
+      potencia_do_sistema_kwp: "8.8",
+      fonte_negocio: "Indicação",
+      data_reuniao: "2026-09-25",
+      link_proposta: "https://example.test/proposta",
+      link_contrato: "https://example.test/contrato",
+      cidade: "Fortaleza",
+      uf: "CE",
+    },
+  },
+};
+
 describe("texto", () => {
   it("descarta os vazios que o Jestor manda no lugar de null", () => {
     expect(texto("")).toBeNull();
@@ -333,6 +370,51 @@ describe("lerNegocioGanho — negócio completo", () => {
   });
 });
 
+describe("lerNegocioGanho — payload atual do n8n", () => {
+  const r = lerNegocioGanho(PAYLOAD_N8N_ATUAL);
+  if (!r.ok) throw new Error(r.motivo);
+  const { negocio, payload } = r;
+
+  it("retém o envelope inteiro para auditoria", () => {
+    expect(payload.source).toBe("n8n");
+    expect(payload.record_id).toBe("record-test-42");
+    expect(payload.data).toEqual(PAYLOAD_N8N_ATUAL.data);
+  });
+  it("usa o ID novo do negócio antes do record_id do webhook", () => {
+    expect(negocio.dealId).toBe("deal-test-42");
+    expect(negocio.evento).toBe("deal_won");
+    expect(negocio.estagio).toBe("Ganho");
+  });
+  it("mapeia contato, valor, canal, data e links", () => {
+    expect(negocio.cliente).toMatchObject({
+      nome: "Cliente de teste",
+      email: "cliente@example.test",
+      telefone: "+55 85 90000-0000",
+      canalCaptacao: "Indicação",
+    });
+    expect(negocio.contrato).toMatchObject({
+      valor: 42500,
+      dataFechamento: "2026-10-02",
+      observacoes: "Payload de teste",
+      linkProposta: "https://example.test/proposta",
+      linkContrato: "https://example.test/contrato",
+    });
+  });
+  it("mapeia endereço e os dados técnicos disponíveis", () => {
+    expect(negocio.instalacao).toMatchObject({
+      endereco: "Rua Exemplo, 100",
+      cidade: "Fortaleza",
+      estado: "CE",
+      consumoMedioKwh: 850,
+    });
+    expect(negocio.sistema).toMatchObject({
+      potenciaKwp: 8.8,
+      geracaoEstimadaKwh: 1100,
+    });
+    expect(temFichaDeUsina(negocio)).toBe(true);
+  });
+});
+
 describe("lerNegocioGanho — corpos inválidos", () => {
   it("recusa corpo sem data", () => {
     const r = lerNegocioGanho({ event: "deal_won" });
@@ -343,6 +425,15 @@ describe("lerNegocioGanho — corpos inválidos", () => {
     const r = lerNegocioGanho({ event: "deal_won", data: { name: "sem id" } });
     expect(r.ok).toBe(false);
     if (!r.ok) expect(r.motivo).toContain("ID");
+  });
+  it("usa record_id do envelope se data.id e id_<tabela> não existirem", () => {
+    const r = lerNegocioGanho({
+      event: "deal_won",
+      record_id: "record-test-fallback",
+      data: { name: "Negócio de teste" },
+    });
+    expect(r.ok).toBe(true);
+    if (r.ok) expect(r.negocio.dealId).toBe("record-test-fallback");
   });
   it("usa o preço do sistema quando o valor do card vem vazio", () => {
     const r = lerNegocioGanho({

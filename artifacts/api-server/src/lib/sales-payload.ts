@@ -12,7 +12,8 @@
  * - `email` do card vem `""` enquanto `lead.email` está preenchido. Daí as
  *   cadeias de fallback: card → lead → oportunidade.
  * - `subtotal_de_produtos: "0.0000000000"` — número é string.
- * - A chave do ID é `id_<table_id>`, que muda por tabela. Resolvemos por prefixo.
+ * - Versões antigas identificam o card por `id_<table_id>`; a nova envia `data.id`
+ *   e `record_id`. Aceitamos ambos para manter os webhooks já configurados.
  */
 
 /** Campos que o Jestor manda como texto vazio, literal nulo ou array serializado. */
@@ -157,6 +158,8 @@ export interface NegocioGanho {
   };
   instalacao: {
     endereco: string | null;
+    cidade: string | null;
+    estado: string | null;
     concessionaria: string | null;
     consumoMedioKwh: number | null;
   };
@@ -169,7 +172,8 @@ export interface NegocioGanho {
     inversorQuantidade: number | null;
     tipoEstrutura: string | null;
     tipoMonitoramento: string | null;
-    /** Derivada: módulos × potência do módulo. Não vem no payload. */
+    geracaoEstimadaKwh: number | null;
+    /** Informada diretamente ou derivada: módulos × potência do módulo. */
     potenciaKwp: number | null;
   };
   consultor: { nome: string | null; email: string | null; telefone: string | null };
@@ -182,7 +186,12 @@ export function potenciaKwp(potenciaModuloW: number | null, quantidade: number |
 }
 
 export type LeituraFalha = { ok: false; motivo: string };
-export type LeituraOk = { ok: true; negocio: NegocioGanho; data: Record<string, unknown> };
+export type LeituraOk = {
+  ok: true;
+  negocio: NegocioGanho;
+  data: Record<string, unknown>;
+  payload: Record<string, unknown>;
+};
 
 /**
  * Lê o corpo do webhook. Nunca lança: devolve o motivo para a rota responder
@@ -197,14 +206,15 @@ export function lerNegocioGanho(raw: unknown): LeituraOk | LeituraFalha {
     return { ok: false, motivo: "Corpo sem o objeto `data` do registro" };
   }
 
-  const dealId = idDoRegistro(data);
+  const dealId = primeiro(data.id, corpo.record_id, idDoRegistro(data));
   if (dealId == null) {
-    return { ok: false, motivo: "Não foi possível identificar o ID do card (campo `id_<tabela>`)" };
+    return { ok: false, motivo: "Não foi possível identificar o ID do card (`data.id`, `record_id` ou `id_<tabela>`)" };
   }
 
   const lead = objeto(data.lead);
   const oportunidade = objeto(data.oportunidade);
   const responsavel = objeto(data.responsavel);
+  const campos = objeto(data.campos);
 
   const dealName = primeiro(data.name);
 
@@ -216,6 +226,7 @@ export function lerNegocioGanho(raw: unknown): LeituraOk | LeituraFalha {
     oportunidade.potencia_modulo_w,
   );
   const moduloQuantidade = primeiroNumero(oportunidade.numero_de_modulos);
+  const potenciaDerivada = potenciaKwp(moduloPotenciaW, moduloQuantidade);
 
   const negocio: NegocioGanho = {
     dealId,
@@ -223,30 +234,38 @@ export function lerNegocioGanho(raw: unknown): LeituraOk | LeituraFalha {
     evento,
     estagio: primeiro(data.estagio),
     cliente: {
-      nome: primeiro(oportunidade.nome_do_cliente, data.contato, dealName, lead.name),
+      nome: primeiro(oportunidade.nome_do_cliente, data.contato, lead.name, dealName),
       cpfCnpj: primeiro(oportunidade.cpfcnpj),
       email: primeiro(data.email, lead.email),
-      telefone: primeiro(data.telefone, lead.telefone),
-      canalCaptacao: primeiro(lead.canal_de_captacao, data.fonte),
+      telefone: primeiro(data.telefone, data.phone, lead.telefone, lead.phone),
+      canalCaptacao: primeiro(data.fonte, data.source, campos.fonte_negocio, lead.canal_de_captacao),
       soloappId: primeiro(lead.id_soloapp),
     },
     indicacao: indicadoPor
       ? { nome: indicadoPor, telefone: primeiro(lead.seu_telefone) }
       : null,
     contrato: {
-      valor: primeiroNumero(data.valor_da_oportunidade, oportunidade.preco_total_do_sistema_r),
-      condicoesPagamento: primeiro(oportunidade.condicoes_de_pagamento),
+      valor: primeiroNumero(data.valor_da_oportunidade, data.value, oportunidade.preco_total_do_sistema_r),
+      condicoesPagamento: primeiro(oportunidade.condicoes_de_pagamento, campos.condicoes_pagamento),
       comissaoEsperada: primeiroNumero(data.comissao_esperada),
       comissaoFixa: primeiroNumero(data.comissao_fixa),
-      linkProposta: primeiro(data.link_da_proposta, oportunidade.link_do_pdf),
-      linkContrato: primeiro(data.link_do_contrato),
-      observacoes: primeiro(data.observacoes, lead.observacoes),
-      dataFechamento: primeiro(data.data_de_fechamento),
+      linkProposta: primeiro(data.link_da_proposta, campos.link_proposta, oportunidade.link_do_pdf),
+      linkContrato: primeiro(data.link_do_contrato, campos.link_contrato),
+      observacoes: primeiro(data.observacoes, data.observations, lead.observacoes),
+      dataFechamento: primeiro(data.data_de_fechamento, data.close_date),
     },
     instalacao: {
-      endereco: primeiro(oportunidade.endereco_de_instalacao),
+      endereco: primeiro(
+        oportunidade.endereco_de_instalacao,
+        campos.endereco_da_propriedade,
+      ),
+      cidade: primeiro(data.cidade, campos.cidade, campos.city),
+      estado: primeiro(data.estado, data.uf, campos.estado, campos.uf, campos.state),
       concessionaria: primeiro(oportunidade.concessionaria),
-      consumoMedioKwh: primeiroNumero(oportunidade.consumo_medio_mensal),
+      consumoMedioKwh: primeiroNumero(
+        oportunidade.consumo_medio_mensal,
+        campos.consumo_medio_kwh,
+      ),
     },
     sistema: {
       moduloFabricante: primeiro(oportunidade.fabricante_modulo),
@@ -257,7 +276,10 @@ export function lerNegocioGanho(raw: unknown): LeituraOk | LeituraFalha {
       inversorQuantidade: primeiroNumero(oportunidade.quantidade_de_inversores),
       tipoEstrutura: primeiro(oportunidade.tipo_de_estrutura),
       tipoMonitoramento: primeiro(oportunidade.tipo_de_monitoramento),
-      potenciaKwp: potenciaKwp(moduloPotenciaW, moduloQuantidade),
+      geracaoEstimadaKwh: primeiroNumero(campos.geracao_estimada_kwh),
+      potenciaKwp:
+        primeiroNumero(campos.potencia_do_sistema_kwp, data.potencia_do_sistema_kwp) ??
+        potenciaDerivada,
     },
     consultor: {
       // O `responsavel` é o dono do card no CRM e vem sempre; o consultor da
@@ -272,7 +294,7 @@ export function lerNegocioGanho(raw: unknown): LeituraOk | LeituraFalha {
     },
   };
 
-  return { ok: true, negocio, data };
+  return { ok: true, negocio, data, payload: corpo };
 }
 
 /**
@@ -287,6 +309,7 @@ export function temFichaDeUsina(n: NegocioGanho): boolean {
     instalacao.endereco ||
       instalacao.concessionaria ||
       instalacao.consumoMedioKwh ||
+      sistema.geracaoEstimadaKwh ||
       sistema.moduloFabricante ||
       sistema.moduloQuantidade ||
       sistema.inversorFabricante ||

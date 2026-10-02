@@ -105,6 +105,8 @@ async function resolverCliente(
         email: sql`coalesce(${clientsTable.email}, ${n.cliente.email})`,
         cpfCnpj: sql`coalesce(${clientsTable.cpfCnpj}, ${cpfCnpj})`,
         address: sql`coalesce(${clientsTable.address}, ${n.instalacao.endereco})`,
+        city: sql`coalesce(${clientsTable.city}, ${n.instalacao.cidade})`,
+        state: sql`coalesce(${clientsTable.state}, ${n.instalacao.estado})`,
         canalCaptacao: sql`coalesce(${clientsTable.canalCaptacao}, ${n.cliente.canalCaptacao})`,
         soloappId: sql`coalesce(${clientsTable.soloappId}, ${n.cliente.soloappId})`,
         updatedAt: new Date(),
@@ -122,6 +124,8 @@ async function resolverCliente(
       email: n.cliente.email,
       cpfCnpj,
       address: n.instalacao.endereco,
+      city: n.instalacao.cidade,
+      state: n.instalacao.estado,
       origem: "sales_engine",
       canalCaptacao: n.cliente.canalCaptacao,
       soloappId: n.cliente.soloappId,
@@ -181,7 +185,7 @@ router.post("/webhooks/sales/deal-won", async (req, res) => {
     return;
   }
 
-  const { negocio, data } = leitura;
+  const { negocio, payload } = leitura;
 
   // Outro evento da mesma automação não é erro — é assunto alheio. 200 para o
   // Jestor não ficar reenviando o que nunca vamos processar.
@@ -210,7 +214,7 @@ router.post("/webhooks/sales/deal-won", async (req, res) => {
         .insert(projectsTable)
         .values({
           salesDealId: negocio.dealId,
-          salesPayload: data,
+          salesPayload: payload,
           clientId: cliente.id,
           clientName: negocio.cliente.nome ?? negocio.dealName ?? `Negócio ${negocio.dealId}`,
           // clientEmail é NOT NULL e sustenta o login OTP do portal. Sem e-mail
@@ -219,6 +223,8 @@ router.post("/webhooks/sales/deal-won", async (req, res) => {
           clientEmail: negocio.cliente.email ?? `venda-${negocio.dealId}@sem-email.invalid`,
           clientPhone: negocio.cliente.telefone,
           systemPower: negocio.sistema.potenciaKwp ?? 0,
+          city: negocio.instalacao.cidade ?? "",
+          state: negocio.instalacao.estado ?? "",
           stage,
           subStage,
           statusStep: step,
@@ -250,8 +256,11 @@ router.post("/webhooks/sales/deal-won", async (req, res) => {
             status: "Em implantação",
             concessionaria: negocio.instalacao.concessionaria,
             enderecoInstalacao: negocio.instalacao.endereco,
+            city: negocio.instalacao.cidade,
+            state: negocio.instalacao.estado,
             consumoMedioMensal: negocio.instalacao.consumoMedioKwh,
             potenciaInstaladaKwp: negocio.sistema.potenciaKwp,
+            geracaoEstimadaKwh: negocio.sistema.geracaoEstimadaKwh,
             moduloFabricante: negocio.sistema.moduloFabricante,
             moduloPotenciaW: negocio.sistema.moduloPotenciaW,
             moduloQuantidade: negocio.sistema.moduloQuantidade,
