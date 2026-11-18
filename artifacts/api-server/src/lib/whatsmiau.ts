@@ -17,6 +17,7 @@
  *   POST /v1/chat/whatsappNumbers/{instance}    { numbers[] }
  */
 import { logger } from "./logger";
+import { getWhatsAppConfig, whatsAppEndpoint } from "./whatsapp-config";
 
 export type WhatsResult<T> = { ok: true; data: T } | { ok: false; error: string; status?: number };
 
@@ -32,19 +33,8 @@ export interface CreateGroupResponse {
   participants?: Array<{ jid?: string; displayName?: string; error?: number }>;
 }
 
-function config(): { base: string; key: string; instance: string } | null {
-  const base = process.env.WHATSAPP_API_URL;
-  const key = process.env.WHATSAPP_API_KEY;
-  if (!base || !key) return null;
-  return {
-    base: base.replace(/\/+$/, ""),
-    key,
-    instance: process.env.WHATSAPP_INSTANCE ?? "solobusiness",
-  };
-}
-
 export function isWhatsAppConfigured(): boolean {
-  return config() !== null;
+  return getWhatsAppConfig() !== null;
 }
 
 async function call<T>(
@@ -53,13 +43,13 @@ async function call<T>(
   body?: unknown,
   query?: Record<string, string>,
 ): Promise<WhatsResult<T>> {
-  const cfg = config();
+  const cfg = getWhatsAppConfig();
   if (!cfg) {
     logger.warn("WhatsApp não configurado — WHATSAPP_API_URL ou WHATSAPP_API_KEY ausente");
     return { ok: false, error: "WhatsApp não configurado no servidor" };
   }
   const qs = query ? `?${new URLSearchParams(query).toString()}` : "";
-  const url = `${cfg.base}/v1${path.replace("{instance}", cfg.instance)}${qs}`;
+  const url = `${whatsAppEndpoint(cfg, path)}${qs}`;
   try {
     const res = await fetch(url, {
       method,

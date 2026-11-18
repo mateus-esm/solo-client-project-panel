@@ -1,6 +1,5 @@
 import { logger } from "./logger";
-
-const WHATSAPP_INSTANCE = "solobusiness";
+import { getWhatsAppConfig, whatsAppEndpoint } from "./whatsapp-config";
 
 interface WhatsAppPayload {
   number: string;
@@ -8,10 +7,9 @@ interface WhatsAppPayload {
 }
 
 export async function sendWhatsApp(phone: string, message: string): Promise<void> {
-  const apiUrl = process.env.WHATSAPP_API_URL;
-  const apiToken = process.env.WHATSAPP_API_KEY;
+  const config = getWhatsAppConfig();
 
-  if (!apiUrl || !apiToken) {
+  if (!config) {
     logger.warn("WhatsApp not configured (WHATSAPP_API_URL or WHATSAPP_API_KEY missing) — skipping");
     return;
   }
@@ -20,15 +18,15 @@ export async function sendWhatsApp(phone: string, message: string): Promise<void
   const numberWithCountry = cleanPhone.startsWith("55") ? cleanPhone : `55${cleanPhone}`;
 
   try {
-    const url = `${apiUrl.replace(/\/$/, "")}/v1/message/sendText/${WHATSAPP_INSTANCE}`;
+    const url = whatsAppEndpoint(config, "/message/sendText/{instance}");
 
     const response = await fetch(url, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        "apikey": apiToken,
+        "apikey": config.key,
       },
-      body: JSON.stringify({ Number: numberWithCountry, Text: message }),
+      body: JSON.stringify({ number: numberWithCountry, text: message }),
     });
 
     if (!response.ok) {

@@ -1,5 +1,6 @@
 import { Resend } from "resend";
 import { logger } from "./logger";
+import { getWhatsAppConfig, whatsAppEndpoint } from "./whatsapp-config";
 
 export type SendResult = { ok: true } | { ok: false; error: string };
 
@@ -50,22 +51,19 @@ export function getPortalUrl(): string {
   return "https://soloenergia.replit.app";
 }
 
-const WHATSAPP_INSTANCE = "solobusiness";
-
 export async function sendWhatsApp(phone: string, text: string): Promise<SendResult> {
-  const waUrl = process.env.WHATSAPP_API_URL;
-  const waKey = process.env.WHATSAPP_API_KEY;
-  if (!waUrl || !waKey) {
+  const config = getWhatsAppConfig();
+  if (!config) {
     logger.warn("WhatsApp not configured — WHATSAPP_API_URL or WHATSAPP_API_KEY missing");
     return { ok: false, error: "WhatsApp não configurado" };
   }
   try {
     const number = normalizePhone(phone);
-    const endpoint = `${waUrl.replace(/\/$/, "")}/v1/message/sendText/${WHATSAPP_INSTANCE}`;
+    const endpoint = whatsAppEndpoint(config, "/message/sendText/{instance}");
     const res = await fetch(endpoint, {
       method: "POST",
-      headers: { "Content-Type": "application/json", apikey: waKey },
-      body: JSON.stringify({ Number: number, Text: text }),
+      headers: { "Content-Type": "application/json", apikey: config.key },
+      body: JSON.stringify({ number, text }),
     });
     if (!res.ok) {
       const body = await res.text().catch(() => "");
