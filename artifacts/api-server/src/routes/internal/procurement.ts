@@ -12,6 +12,7 @@ import {
 import { eq, and, asc, ne } from "drizzle-orm";
 import { z } from "zod/v4";
 import { sendWhatsApp } from "../../lib/messaging";
+import { numero } from "../../lib/sales-payload";
 
 const router: IRouter = Router();
 
@@ -27,6 +28,19 @@ function firstText(...values: unknown[]): string | null {
     if (typeof value === "number" && Number.isFinite(value)) return String(value);
   }
   return null;
+}
+
+function crmSystemQuote(salesPayload: unknown): number | null {
+  const data = asObject(asObject(salesPayload).data);
+  const contractFields = asObject(asObject(data.contract).campos);
+  const dealFields = asObject(data.campos);
+  const opportunity = asObject(data.oportunidade);
+  return (
+    numero(contractFields.sistema_valor) ??
+    numero(opportunity.sistema_valor) ??
+    numero(dealFields.sistema_valor) ??
+    numero(data.sistema_valor)
+  );
 }
 
 async function supplierOrderContext(purchaseId: number) {
@@ -76,13 +90,14 @@ async function supplierOrderContext(purchaseId: number) {
     ...messageDetails,
     `*Valor da compra:* ${purchase.purchase.valor != null ? purchase.purchase.valor.toLocaleString("pt-BR", { style: "currency", currency: "BRL" }) : "Não informado"}`,
   ].join("\n");
+  const quoteValue = purchase.purchase.valorCotacao ?? crmSystemQuote(purchase.project.salesPayload);
   const quoteMessage = [
     `*Solicitação de cotação — Solo Energia*`,
     `*Projeto:* ${purchase.project.clientName} (#${purchase.project.id})`,
     `*Fornecedor:* ${purchase.supplier.name}`,
     ...messageDetails,
-    purchase.purchase.valorCotacao != null
-      ? `*Cotação anterior registrada:* ${purchase.purchase.valorCotacao.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}\nEsse valor ainda está válido? Por favor, confirme ou envie uma cotação atualizada.`
+    quoteValue != null
+      ? `*Cotação anterior registrada:* ${quoteValue.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}\nEsse valor ainda está válido? Por favor, confirme ou envie uma cotação atualizada.`
       : `Por favor, envie uma nova cotação para os materiais acima.`,
   ].join("\n");
 
@@ -258,12 +273,18 @@ router.get("/projects/:id/purchases", async (req, res) => {
       .select({
         purchase: projectPurchasesTable,
         supplierName: suppliersTable.name,
+        salesPayload: projectsTable.salesPayload,
       })
       .from(projectPurchasesTable)
       .leftJoin(suppliersTable, eq(projectPurchasesTable.supplierId, suppliersTable.id))
+      .innerJoin(projectsTable, eq(projectPurchasesTable.projectId, projectsTable.id))
       .where(eq(projectPurchasesTable.projectId, projectId))
       .orderBy(asc(projectPurchasesTable.id));
-    res.json(rows.map((r) => ({ ...r.purchase, supplierName: r.supplierName ?? "(removido)" })));
+    res.json(rows.map((r) => ({
+      ...r.purchase,
+      valorCotacao: r.purchase.valorCotacao ?? crmSystemQuote(r.salesPayload),
+      supplierName: r.supplierName ?? "(removido)",
+    })));
   } catch (err) {
     req.log.error({ err }, "Failed to list purchases");
     res.status(500).json({ message: "Internal server error" });
@@ -274,7 +295,7 @@ router.post("/projects/:id/purchases", async (req, res) => {
   try {
     const projectId = parseInt(String(req.params.id), 10);
     const [project] = await db
-      .select({ id: projectsTable.id })
+      .select({ id: projectsTable.id, salesPayload: projectsTable.salesPayload })
       .from(projectsTable)
       .where(eq(projectsTable.id, projectId));
     if (!project) {
@@ -296,9 +317,10 @@ router.post("/projects/:id/purchases", async (req, res) => {
     }
     const effectiveBefore = await snapshotEffectiveCategories(projectId);
     // Toda compra nasce como cotação; avanços passam pela máquina de estados no PATCH.
+    const valorCotacao = parsed.data.valorCotacao ?? crmSystemQuote(project.salesPayload);
     const [row] = await db
       .insert(projectPurchasesTable)
-      .values({ ...parsed.data, status: "cotacao", projectId, categoria: supplier.tipo })
+      .values({ ...parsed.data, valorCotacao, status: "cotacao", projectId, categoria: supplier.tipo })
       .returning();
     await recomputeProjectCosts(projectId, [supplier.tipo], effectiveBefore);
     res.status(201).json({ ...row, supplierName: supplier.name });

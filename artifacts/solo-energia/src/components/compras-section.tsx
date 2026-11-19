@@ -128,6 +128,9 @@ function NewPurchaseDialog({
               onChange={(e) => setForm((f) => ({ ...f, valorCotacao: e.target.value }))}
               className="h-9"
             />
+            <p className="text-[11px] text-muted-foreground mt-1">
+              Se ficar vazio, será usado automaticamente o valor sistema_valor do CRM, quando existir.
+            </p>
           </div>
           <div>
             <Label className="text-xs">Observações</Label>
