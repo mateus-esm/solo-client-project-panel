@@ -4,17 +4,17 @@ import { resolveWhatsAppConfig, whatsAppEndpoint } from "../whatsapp-config";
 describe("WhatsApp configuration", () => {
   it("accepts the complete sendText endpoint and reuses its instance for other routes", () => {
     const config = resolveWhatsAppConfig(
-      "http://72.61.219.156:8081/v1/message/sendText/se-939d7dd8-solobusiness",
+      "https://gateway.example.test/v1/message/sendText/se-939d7dd8-solobusiness",
       "test-key",
     );
 
     expect(config).toEqual({
-      base: "http://72.61.219.156:8081",
+      base: "https://gateway.example.test",
       key: "test-key",
       instance: "se-939d7dd8-solobusiness",
     });
     expect(whatsAppEndpoint(config!, "/group/create/{instance}")).toBe(
-      "http://72.61.219.156:8081/v1/group/create/se-939d7dd8-solobusiness",
+      "https://gateway.example.test/v1/group/create/se-939d7dd8-solobusiness",
     );
   });
 
@@ -35,5 +35,17 @@ describe("WhatsApp configuration", () => {
     expect(resolveWhatsAppConfig(undefined, "test-key")).toBeNull();
     expect(resolveWhatsAppConfig("not a url", "test-key")).toBeNull();
     expect(resolveWhatsAppConfig("http://localhost:8081", undefined)).toBeNull();
+  });
+
+  it("rejects public HTTP endpoints but permits loopback HTTP for local development", () => {
+    expect(
+      resolveWhatsAppConfig(
+        "http://72.61.219.156:8081/v1/message/sendText/se-939d7dd8-solobusiness",
+        "test-key",
+      ),
+    ).toBeNull();
+    expect(resolveWhatsAppConfig("http://localhost:8081", "test-key")?.base).toBe(
+      "http://localhost:8081",
+    );
   });
 });

@@ -17,6 +17,11 @@ export function resolveWhatsAppConfig(
 
   try {
     const parsed = new URL(apiUrl);
+    const isLoopback = ["localhost", "127.0.0.1", "[::1]"].includes(parsed.hostname);
+    if (parsed.protocol !== "https:" && !(parsed.protocol === "http:" && isLoopback)) {
+      return null;
+    }
+
     let pathname = parsed.pathname.replace(/\/+$/, "");
     const fullSendTextRoute = SEND_TEXT_ROUTE.exec(pathname);
     const urlInstance = fullSendTextRoute?.[1];
