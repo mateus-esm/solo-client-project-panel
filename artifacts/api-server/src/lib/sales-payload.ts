@@ -142,6 +142,7 @@ export interface NegocioGanho {
     cpfCnpj: string | null;
     email: string | null;
     telefone: string | null;
+    endereco: string | null;
     canalCaptacao: string | null;
     soloappId: string | null;
   };
@@ -215,6 +216,8 @@ export function lerNegocioGanho(raw: unknown): LeituraOk | LeituraFalha {
   const oportunidade = objeto(data.oportunidade);
   const responsavel = objeto(data.responsavel);
   const campos = objeto(data.campos);
+  const contrato = objeto(data.contract);
+  const contratoCampos = objeto(contrato.campos);
 
   const dealName = primeiro(data.name);
 
@@ -234,10 +237,11 @@ export function lerNegocioGanho(raw: unknown): LeituraOk | LeituraFalha {
     evento,
     estagio: primeiro(data.estagio),
     cliente: {
-      nome: primeiro(oportunidade.nome_do_cliente, data.contato, lead.name, dealName),
-      cpfCnpj: primeiro(oportunidade.cpfcnpj),
-      email: primeiro(data.email, lead.email),
-      telefone: primeiro(data.telefone, data.phone, lead.telefone, lead.phone),
+      nome: primeiro(contratoCampos.nome_completo, oportunidade.nome_do_cliente, data.contato, lead.name, dealName),
+      cpfCnpj: primeiro(contratoCampos.cpf_cnpj, oportunidade.cpfcnpj),
+      email: primeiro(contratoCampos.email_contrato, data.email, lead.email),
+      telefone: primeiro(contratoCampos.telefone_contrato, data.telefone, data.phone, lead.telefone, lead.phone),
+      endereco: primeiro(contratoCampos.endereco),
       canalCaptacao: primeiro(data.fonte, data.source, campos.fonte_negocio, lead.canal_de_captacao),
       soloappId: primeiro(lead.id_soloapp),
     },
@@ -246,7 +250,7 @@ export function lerNegocioGanho(raw: unknown): LeituraOk | LeituraFalha {
       : null,
     contrato: {
       valor: primeiroNumero(data.valor_da_oportunidade, data.value, oportunidade.preco_total_do_sistema_r),
-      condicoesPagamento: primeiro(oportunidade.condicoes_de_pagamento, campos.condicoes_pagamento),
+      condicoesPagamento: primeiro(contratoCampos.forma_pagamento, oportunidade.condicoes_de_pagamento, campos.condicoes_pagamento),
       comissaoEsperada: primeiroNumero(data.comissao_esperada),
       comissaoFixa: primeiroNumero(data.comissao_fixa),
       linkProposta: primeiro(data.link_da_proposta, campos.link_proposta, oportunidade.link_do_pdf),
@@ -257,11 +261,12 @@ export function lerNegocioGanho(raw: unknown): LeituraOk | LeituraFalha {
     instalacao: {
       endereco: primeiro(
         oportunidade.endereco_de_instalacao,
+        contratoCampos.endereco_instalacao,
         campos.endereco_da_propriedade,
       ),
-      cidade: primeiro(data.cidade, campos.cidade, campos.city),
-      estado: primeiro(data.estado, data.uf, campos.estado, campos.uf, campos.state),
-      concessionaria: primeiro(oportunidade.concessionaria),
+      cidade: primeiro(contratoCampos.cidade, data.cidade, campos.cidade, campos.city),
+      estado: primeiro(contratoCampos.uf, data.estado, data.uf, campos.estado, campos.uf, campos.state),
+      concessionaria: primeiro(contratoCampos.concessionaria, oportunidade.concessionaria),
       consumoMedioKwh: primeiroNumero(
         oportunidade.consumo_medio_mensal,
         campos.consumo_medio_kwh,

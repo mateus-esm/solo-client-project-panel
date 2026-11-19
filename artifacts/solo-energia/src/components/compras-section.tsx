@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { Plus, Trash2, ShoppingCart, Truck, PackageCheck } from "lucide-react";
+import { Plus, Trash2, ShoppingCart, Truck, PackageCheck, MessageCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -10,6 +10,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { DialogDescription } from "@/components/ui/dialog";
 import {
   Select,
   SelectContent,
@@ -157,11 +158,13 @@ function PurchaseActionDialog({
   purchase,
   action,
   onClose,
+  onPurchased,
   invalidateKeys,
 }: {
   purchase: Purchase;
   action: ActionKind;
   onClose: () => void;
+  onPurchased: (purchase: Purchase) => void;
   invalidateKeys: unknown[][];
 }) {
   const [form, setForm] = useState<Record<string, string>>((): Record<string, string> =>
@@ -220,7 +223,8 @@ function PurchaseActionDialog({
     onSuccess: () => {
       invalidateKeys.forEach((key) => queryClient.invalidateQueries({ queryKey: key }));
       toast({ title: titles[action] + " — ok" });
-      onClose();
+      if (action === "comprar") onPurchased(purchase);
+      else onClose();
     },
     onError: (err: Error) =>
       toast({ title: "Erro ao salvar", description: err.message, variant: "destructive" }),
@@ -281,6 +285,86 @@ function PurchaseActionDialog({
   );
 }
 
+function NotifySupplierDialog({
+  purchase,
+  onClose,
+  invalidateKeys,
+}: {
+  purchase: Purchase;
+  onClose: () => void;
+  invalidateKeys: unknown[][];
+}) {
+  const queryClient = useQueryClient();
+  const { toast } = useToast();
+  const previewKey = ["supplier-order-preview", purchase.id];
+  const { data, isLoading, error } = useQuery<{
+    supplierName: string;
+    supplierPhone: string | null;
+    message: string;
+    notifiedAt: string | null;
+  }>({
+    queryKey: previewKey,
+    queryFn: () => api.get<{
+      supplierName: string;
+      supplierPhone: string | null;
+      message: string;
+      notifiedAt: string | null;
+    }>(`/internal/purchases/${purchase.id}/supplier-order-preview`),
+  });
+  const sendMutation = useMutation({
+    mutationFn: () => api.post<{ sent: boolean; alreadySent: boolean }>(
+      `/internal/purchases/${purchase.id}/notify-supplier`,
+      {},
+    ),
+    onSuccess: () => {
+      invalidateKeys.forEach((key) => queryClient.invalidateQueries({ queryKey: key }));
+      toast({ title: "Pedido enviado ao fornecedor" });
+      onClose();
+    },
+    onError: (err: Error) =>
+      toast({ title: "Não foi possível enviar", description: err.message, variant: "destructive" }),
+  });
+
+  return (
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent className="max-w-lg">
+        <DialogHeader>
+          <DialogTitle className="text-base">Confirmar pedido ao fornecedor</DialogTitle>
+          <DialogDescription>
+            Confira os dados antes de enviar pelo WhatsApp. A mensagem inclui informações pessoais do cliente.
+          </DialogDescription>
+        </DialogHeader>
+        {isLoading ? (
+          <p className="text-sm text-muted-foreground">Preparando mensagem…</p>
+        ) : error ? (
+          <p className="text-sm text-destructive">{(error as Error).message}</p>
+        ) : (
+          <>
+            <div className="rounded-lg border border-white/10 bg-background/60 p-3 text-xs">
+              <p className="font-medium">{data?.supplierName}</p>
+              <p className="text-muted-foreground">{data?.supplierPhone || "Fornecedor sem telefone cadastrado"}</p>
+            </div>
+            <pre className="max-h-72 overflow-auto whitespace-pre-wrap rounded-lg bg-background p-3 text-xs font-sans">
+              {data?.message}
+            </pre>
+            {data?.notifiedAt && (
+              <p className="text-xs text-primary">Este fornecedor já foi avisado sobre esta compra.</p>
+            )}
+            <Button
+              className="w-full"
+              disabled={!data?.supplierPhone || Boolean(data?.notifiedAt) || sendMutation.isPending}
+              onClick={() => sendMutation.mutate()}
+            >
+              <MessageCircle className="mr-2 h-4 w-4" />
+              {sendMutation.isPending ? "Enviando…" : "Confirmar e enviar WhatsApp"}
+            </Button>
+          </>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 // ─── Seção principal ──────────────────────────────────────────────────────────
 
 export function ComprasSection({
@@ -298,6 +382,7 @@ export function ComprasSection({
   });
   const [newOpen, setNewOpen] = useState(false);
   const [action, setAction] = useState<{ purchase: Purchase; kind: ActionKind } | null>(null);
+  const [notifyPurchase, setNotifyPurchase] = useState<Purchase | null>(null);
   const queryClient = useQueryClient();
   const { toast } = useToast();
 
@@ -397,10 +482,18 @@ export function ComprasSection({
                     </Button>
                   )}
                   {p.status === "comprada" && (
-                    <Button size="sm" variant="secondary" className="h-7 text-xs" onClick={() => setAction({ purchase: p, kind: "logistica" })}>
-                      Programar logística
-                    </Button>
+                    <>
+                      {!p.supplierNotifiedAt && (
+                        <Button size="sm" variant="secondary" className="h-7 text-xs" onClick={() => setNotifyPurchase(p)}>
+                          <MessageCircle className="w-3 h-3 mr-1" /> Avisar fornecedor
+                        </Button>
+                      )}
+                      <Button size="sm" variant="secondary" className="h-7 text-xs" onClick={() => setAction({ purchase: p, kind: "logistica" })}>
+                        Programar logística
+                      </Button>
+                    </>
                   )}
+                  {p.supplierNotifiedAt && <span className="text-[10px] text-primary">Fornecedor avisado</span>}
                   {p.status === "logistica_programada" && (
                     <Button size="sm" variant="secondary" className="h-7 text-xs" onClick={() => setAction({ purchase: p, kind: "receber" })}>
                       Confirmar recebimento
@@ -426,6 +519,14 @@ export function ComprasSection({
           purchase={action.purchase}
           action={action.kind}
           onClose={() => setAction(null)}
+          onPurchased={(purchase) => { setAction(null); setNotifyPurchase(purchase); }}
+          invalidateKeys={allKeys}
+        />
+      )}
+      {notifyPurchase && (
+        <NotifySupplierDialog
+          purchase={notifyPurchase}
+          onClose={() => setNotifyPurchase(null)}
           invalidateKeys={allKeys}
         />
       )}

@@ -6,11 +6,75 @@ import {
   projectsTable,
   insertSupplierSchema,
   insertPurchaseSchema,
+  clientsTable,
+  plantsTable,
 } from "@workspace/db/schema";
 import { eq, and, asc, ne } from "drizzle-orm";
 import { z } from "zod/v4";
+import { sendWhatsApp } from "../../lib/messaging";
 
 const router: IRouter = Router();
+
+function asObject(value: unknown): Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : {};
+}
+
+function firstText(...values: unknown[]): string | null {
+  for (const value of values) {
+    if (typeof value === "string" && value.trim()) return value.trim();
+    if (typeof value === "number" && Number.isFinite(value)) return String(value);
+  }
+  return null;
+}
+
+async function supplierOrderContext(purchaseId: number) {
+  const [purchase] = await db
+    .select({ purchase: projectPurchasesTable, supplier: suppliersTable, project: projectsTable, client: clientsTable })
+    .from(projectPurchasesTable)
+    .innerJoin(suppliersTable, eq(projectPurchasesTable.supplierId, suppliersTable.id))
+    .innerJoin(projectsTable, eq(projectPurchasesTable.projectId, projectsTable.id))
+    .leftJoin(clientsTable, eq(projectsTable.clientId, clientsTable.id))
+    .where(eq(projectPurchasesTable.id, purchaseId))
+    .limit(1);
+  if (!purchase) return null;
+
+  const [plant] = await db.select().from(plantsTable)
+    .where(eq(plantsTable.projectId, purchase.project.id)).limit(1);
+  const salesPayload = asObject(purchase.project.salesPayload);
+  const data = asObject(salesPayload.data);
+  const contract = asObject(data.contract);
+  const contractFields = asObject(contract.campos);
+  const opportunity = asObject(data.oportunidade);
+  const dealFields = asObject(data.campos);
+  const client = purchase.client;
+
+  const address = firstText(
+    contractFields.endereco_instalacao,
+    [contractFields.endereco, contractFields.bairro].filter((v) => typeof v === "string" && v.trim()).join(", "),
+    plant?.enderecoInstalacao,
+    client?.address,
+  );
+  const cityState = [
+    firstText(contractFields.cidade, plant?.city, client?.city, purchase.project.city),
+    firstText(contractFields.uf, plant?.state, client?.state, purchase.project.state),
+  ].filter(Boolean).join(" - ");
+  const message = [
+    `*Pedido de compra — Solo Energia*`,
+    `*Projeto:* ${purchase.project.clientName} (#${purchase.project.id})`,
+    `*Fornecedor:* ${purchase.supplier.name}`,
+    `*Equipamentos / descrição:* ${purchase.purchase.descricao}`,
+    `*Endereço de entrega:* ${[address, cityState].filter(Boolean).join(", ") || "Não informado"}`,
+    `*Telefone do cliente:* ${firstText(contractFields.telefone_contrato, client?.phone, purchase.project.clientPhone) ?? "Não informado"}`,
+    `*CPF/CNPJ:* ${firstText(contractFields.cpf_cnpj, client?.cpfCnpj) ?? "Não informado"}`,
+    `*Forma de pagamento:* ${firstText(purchase.purchase.formaPagamento, contractFields.forma_pagamento, purchase.project.formaDePagamento) ?? "Não informada"}`,
+    `*Estrutura:* ${firstText(opportunity.tipo_de_estrutura, dealFields.tipo_de_estrutura, dealFields.tipo_de_telhado, plant?.tipoEstrutura) ?? "Não informada"}`,
+    `*Valor da compra:* ${purchase.purchase.valor != null ? purchase.purchase.valor.toLocaleString("pt-BR", { style: "currency", currency: "BRL" }) : "Não informado"}`,
+  ].join("\n");
+
+  return { ...purchase, message };
+}
 
 // ─── Agregação: compras → capex / custo de materiais do projeto ──────────────
 // Semântica: um valor manual do projeto (capex/custo de materiais digitado pelo
@@ -296,6 +360,70 @@ router.patch("/purchases/:id", async (req, res) => {
   } catch (err) {
     req.log.error({ err }, "Failed to update purchase");
     res.status(500).json({ message: "Internal server error" });
+  }
+});
+
+router.get("/purchases/:id/supplier-order-preview", async (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id < 1) {
+      res.status(400).json({ message: "ID da compra inválido" });
+      return;
+    }
+    const context = await supplierOrderContext(id);
+    if (!context) {
+      res.status(404).json({ message: "Compra não encontrada" });
+      return;
+    }
+    res.json({
+      supplierName: context.supplier.name,
+      supplierPhone: context.supplier.telefone,
+      message: context.message,
+      notifiedAt: context.purchase.supplierNotifiedAt,
+    });
+  } catch (err) {
+    req.log.error({ err }, "Failed to build supplier purchase preview");
+    res.status(500).json({ message: "Não foi possível preparar a mensagem ao fornecedor" });
+  }
+});
+
+router.post("/purchases/:id/notify-supplier", async (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id < 1) {
+      res.status(400).json({ message: "ID da compra inválido" });
+      return;
+    }
+    const context = await supplierOrderContext(id);
+    if (!context) {
+      res.status(404).json({ message: "Compra não encontrada" });
+      return;
+    }
+    if (context.purchase.status !== "comprada") {
+      res.status(409).json({ message: "Registre a compra antes de avisar o fornecedor" });
+      return;
+    }
+    if (context.purchase.supplierNotifiedAt) {
+      res.json({ sent: true, alreadySent: true, notifiedAt: context.purchase.supplierNotifiedAt });
+      return;
+    }
+    if (!context.supplier.telefone?.trim()) {
+      res.status(400).json({ message: "Cadastre o telefone/WhatsApp do fornecedor primeiro" });
+      return;
+    }
+    const result = await sendWhatsApp(context.supplier.telefone, context.message);
+    if (!result.ok) {
+      res.status(502).json({ message: `WhatsApp não confirmou o envio: ${result.error}` });
+      return;
+    }
+    const [updated] = await db.update(projectPurchasesTable)
+      .set({ supplierNotifiedAt: new Date() })
+      .where(eq(projectPurchasesTable.id, id))
+      .returning({ supplierNotifiedAt: projectPurchasesTable.supplierNotifiedAt });
+    res.json({ sent: true, alreadySent: false, notifiedAt: updated.supplierNotifiedAt });
+  } catch (err) {
+    req.log.error({ err }, "Failed to notify supplier about purchase");
+    res.status(500).json({ message: "Falha ao avisar o fornecedor" });
   }
 });
 

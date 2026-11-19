@@ -62,6 +62,7 @@ export const projectPurchasesTable = pgTable(
     dataRecebimento: text("data_recebimento"),
     recebidoPor: text("recebido_por"),
     observacoes: text("observacoes"),
+    supplierNotifiedAt: timestamp("supplier_notified_at"),
     createdAt: timestamp("created_at").defaultNow().notNull(),
   },
   (table) => [index("IDX_purchases_project").on(table.projectId)],

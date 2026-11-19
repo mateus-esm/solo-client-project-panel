@@ -415,6 +415,53 @@ describe("lerNegocioGanho — payload atual do n8n", () => {
   });
 });
 
+describe("lerNegocioGanho — dados do contrato assinado", () => {
+  const r = lerNegocioGanho({
+    event: "deal_won",
+    data: {
+      id: "contract-deal-1",
+      name: "Cliente da venda",
+      contract: {
+        id: "contract-1",
+        status: "signed",
+        campos: {
+          nome_completo: "Nome do contrato",
+          cpf_cnpj: "111.222.333-44",
+          email_contrato: "contrato@example.test",
+          telefone_contrato: "+5585999999999",
+          endereco: "Rua do Cliente, 10",
+          endereco_instalacao: "Rua da Instalação, 20",
+          cidade: "Eusébio",
+          uf: "CE",
+          forma_pagamento: "Entrada + parcelas",
+          concessionaria: "Enel Ceará",
+        },
+      },
+    },
+  });
+  if (!r.ok) throw new Error(r.motivo);
+
+  it("uses signed contract contact and billing identity", () => {
+    expect(r.negocio.cliente).toMatchObject({
+      nome: "Nome do contrato",
+      cpfCnpj: "111.222.333-44",
+      email: "contrato@example.test",
+      telefone: "+5585999999999",
+      endereco: "Rua do Cliente, 10",
+    });
+  });
+
+  it("uses the contract installation and payment fields", () => {
+    expect(r.negocio.instalacao).toMatchObject({
+      endereco: "Rua da Instalação, 20",
+      cidade: "Eusébio",
+      estado: "CE",
+      concessionaria: "Enel Ceará",
+    });
+    expect(r.negocio.contrato.condicoesPagamento).toBe("Entrada + parcelas");
+  });
+});
+
 describe("lerNegocioGanho — corpos inválidos", () => {
   it("recusa corpo sem data", () => {
     const r = lerNegocioGanho({ event: "deal_won" });

@@ -104,7 +104,7 @@ async function resolverCliente(
       .set({
         email: sql`coalesce(${clientsTable.email}, ${n.cliente.email})`,
         cpfCnpj: sql`coalesce(${clientsTable.cpfCnpj}, ${cpfCnpj})`,
-        address: sql`coalesce(${clientsTable.address}, ${n.instalacao.endereco})`,
+        address: sql`coalesce(${clientsTable.address}, ${n.cliente.endereco}, ${n.instalacao.endereco})`,
         city: sql`coalesce(${clientsTable.city}, ${n.instalacao.cidade})`,
         state: sql`coalesce(${clientsTable.state}, ${n.instalacao.estado})`,
         canalCaptacao: sql`coalesce(${clientsTable.canalCaptacao}, ${n.cliente.canalCaptacao})`,
@@ -123,7 +123,7 @@ async function resolverCliente(
       phoneNormalized,
       email: n.cliente.email,
       cpfCnpj,
-      address: n.instalacao.endereco,
+      address: n.cliente.endereco ?? n.instalacao.endereco,
       city: n.instalacao.cidade,
       state: n.instalacao.estado,
       origem: "sales_engine",

@@ -319,6 +319,7 @@ export interface Purchase {
   dataRecebimento: string | null;
   recebidoPor: string | null;
   observacoes: string | null;
+  supplierNotifiedAt: string | null;
   createdAt: string;
 }
 
