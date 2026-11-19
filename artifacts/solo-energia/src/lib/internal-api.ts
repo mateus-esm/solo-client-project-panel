@@ -320,6 +320,7 @@ export interface Purchase {
   recebidoPor: string | null;
   observacoes: string | null;
   supplierNotifiedAt: string | null;
+  supplierQuoteRequestedAt: string | null;
   createdAt: string;
 }
 

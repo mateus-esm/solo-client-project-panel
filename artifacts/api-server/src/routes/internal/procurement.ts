@@ -60,20 +60,33 @@ async function supplierOrderContext(purchaseId: number) {
     firstText(contractFields.cidade, plant?.city, client?.city, purchase.project.city),
     firstText(contractFields.uf, plant?.state, client?.state, purchase.project.state),
   ].filter(Boolean).join(" - ");
+  const messageDetails = [
+    `*Cliente:* ${purchase.project.clientName}`,
+    `*Telefone do cliente:* ${firstText(contractFields.telefone_contrato, client?.phone, purchase.project.clientPhone) ?? "Não informado"}`,
+    `*CPF/CNPJ:* ${firstText(contractFields.cpf_cnpj, client?.cpfCnpj) ?? "Não informado"}`,
+    `*Endereço de entrega:* ${[address, cityState].filter(Boolean).join(", ") || "Não informado"}`,
+    `*Material:* ${purchase.purchase.descricao}`,
+    `*Forma de pagamento:* ${firstText(purchase.purchase.formaPagamento, contractFields.forma_pagamento, purchase.project.formaDePagamento) ?? "Não informada"}`,
+    `*Estrutura:* ${firstText(opportunity.tipo_de_estrutura, dealFields.tipo_de_estrutura, dealFields.tipo_de_telhado, plant?.tipoEstrutura) ?? "Não informada"}`,
+  ];
   const message = [
     `*Pedido de compra — Solo Energia*`,
     `*Projeto:* ${purchase.project.clientName} (#${purchase.project.id})`,
     `*Fornecedor:* ${purchase.supplier.name}`,
-    `*Equipamentos / descrição:* ${purchase.purchase.descricao}`,
-    `*Endereço de entrega:* ${[address, cityState].filter(Boolean).join(", ") || "Não informado"}`,
-    `*Telefone do cliente:* ${firstText(contractFields.telefone_contrato, client?.phone, purchase.project.clientPhone) ?? "Não informado"}`,
-    `*CPF/CNPJ:* ${firstText(contractFields.cpf_cnpj, client?.cpfCnpj) ?? "Não informado"}`,
-    `*Forma de pagamento:* ${firstText(purchase.purchase.formaPagamento, contractFields.forma_pagamento, purchase.project.formaDePagamento) ?? "Não informada"}`,
-    `*Estrutura:* ${firstText(opportunity.tipo_de_estrutura, dealFields.tipo_de_estrutura, dealFields.tipo_de_telhado, plant?.tipoEstrutura) ?? "Não informada"}`,
+    ...messageDetails,
     `*Valor da compra:* ${purchase.purchase.valor != null ? purchase.purchase.valor.toLocaleString("pt-BR", { style: "currency", currency: "BRL" }) : "Não informado"}`,
   ].join("\n");
+  const quoteMessage = [
+    `*Solicitação de cotação — Solo Energia*`,
+    `*Projeto:* ${purchase.project.clientName} (#${purchase.project.id})`,
+    `*Fornecedor:* ${purchase.supplier.name}`,
+    ...messageDetails,
+    purchase.purchase.valorCotacao != null
+      ? `*Cotação anterior registrada:* ${purchase.purchase.valorCotacao.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}\nEsse valor ainda está válido? Por favor, confirme ou envie uma cotação atualizada.`
+      : `Por favor, envie uma nova cotação para os materiais acima.`,
+  ].join("\n");
 
-  return { ...purchase, message };
+  return { ...purchase, message, quoteMessage };
 }
 
 // ─── Agregação: compras → capex / custo de materiais do projeto ──────────────
@@ -375,11 +388,14 @@ router.get("/purchases/:id/supplier-order-preview", async (req, res) => {
       res.status(404).json({ message: "Compra não encontrada" });
       return;
     }
+    const mode = req.query.mode === "quote" ? "quote" : "order";
     res.json({
+      mode,
       supplierName: context.supplier.name,
       supplierPhone: context.supplier.telefone,
-      message: context.message,
+      message: mode === "quote" ? context.quoteMessage : context.message,
       notifiedAt: context.purchase.supplierNotifiedAt,
+      quoteRequestedAt: context.purchase.supplierQuoteRequestedAt,
     });
   } catch (err) {
     req.log.error({ err }, "Failed to build supplier purchase preview");
@@ -399,11 +415,16 @@ router.post("/purchases/:id/notify-supplier", async (req, res) => {
       res.status(404).json({ message: "Compra não encontrada" });
       return;
     }
-    if (context.purchase.status !== "comprada") {
+    const mode = req.body?.mode === "quote" ? "quote" : "order";
+    if (mode === "quote" && context.purchase.status !== "cotacao") {
+      res.status(409).json({ message: "A solicitação de cotação só pode ser enviada enquanto estiver em cotação" });
+      return;
+    }
+    if (mode === "order" && context.purchase.status !== "comprada") {
       res.status(409).json({ message: "Registre a compra antes de avisar o fornecedor" });
       return;
     }
-    if (context.purchase.supplierNotifiedAt) {
+    if (mode === "order" && context.purchase.supplierNotifiedAt) {
       res.json({ sent: true, alreadySent: true, notifiedAt: context.purchase.supplierNotifiedAt });
       return;
     }
@@ -411,16 +432,25 @@ router.post("/purchases/:id/notify-supplier", async (req, res) => {
       res.status(400).json({ message: "Cadastre o telefone/WhatsApp do fornecedor primeiro" });
       return;
     }
-    const result = await sendWhatsApp(context.supplier.telefone, context.message);
+    const result = await sendWhatsApp(context.supplier.telefone, mode === "quote" ? context.quoteMessage : context.message);
     if (!result.ok) {
       res.status(502).json({ message: `WhatsApp não confirmou o envio: ${result.error}` });
       return;
     }
+    const sentAt = new Date();
     const [updated] = await db.update(projectPurchasesTable)
-      .set({ supplierNotifiedAt: new Date() })
+      .set(mode === "quote" ? { supplierQuoteRequestedAt: sentAt } : { supplierNotifiedAt: sentAt })
       .where(eq(projectPurchasesTable.id, id))
-      .returning({ supplierNotifiedAt: projectPurchasesTable.supplierNotifiedAt });
-    res.json({ sent: true, alreadySent: false, notifiedAt: updated.supplierNotifiedAt });
+      .returning({
+        supplierNotifiedAt: projectPurchasesTable.supplierNotifiedAt,
+        supplierQuoteRequestedAt: projectPurchasesTable.supplierQuoteRequestedAt,
+      });
+    res.json({
+      sent: true,
+      alreadySent: false,
+      notifiedAt: updated.supplierNotifiedAt,
+      quoteRequestedAt: updated.supplierQuoteRequestedAt,
+    });
   } catch (err) {
     req.log.error({ err }, "Failed to notify supplier about purchase");
     res.status(500).json({ message: "Falha ao avisar o fornecedor" });

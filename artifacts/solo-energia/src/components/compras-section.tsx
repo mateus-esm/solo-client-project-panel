@@ -287,21 +287,24 @@ function PurchaseActionDialog({
 
 function NotifySupplierDialog({
   purchase,
+  mode,
   onClose,
   invalidateKeys,
 }: {
   purchase: Purchase;
+  mode: "quote" | "order";
   onClose: () => void;
   invalidateKeys: unknown[][];
 }) {
   const queryClient = useQueryClient();
   const { toast } = useToast();
-  const previewKey = ["supplier-order-preview", purchase.id];
+  const previewKey = ["supplier-order-preview", purchase.id, mode];
   const { data, isLoading, error } = useQuery<{
     supplierName: string;
     supplierPhone: string | null;
     message: string;
     notifiedAt: string | null;
+    quoteRequestedAt: string | null;
   }>({
     queryKey: previewKey,
     queryFn: () => api.get<{
@@ -309,16 +312,17 @@ function NotifySupplierDialog({
       supplierPhone: string | null;
       message: string;
       notifiedAt: string | null;
-    }>(`/internal/purchases/${purchase.id}/supplier-order-preview`),
+      quoteRequestedAt: string | null;
+    }>(`/internal/purchases/${purchase.id}/supplier-order-preview?mode=${mode}`),
   });
   const sendMutation = useMutation({
     mutationFn: () => api.post<{ sent: boolean; alreadySent: boolean }>(
       `/internal/purchases/${purchase.id}/notify-supplier`,
-      {},
+      { mode },
     ),
     onSuccess: () => {
       invalidateKeys.forEach((key) => queryClient.invalidateQueries({ queryKey: key }));
-      toast({ title: "Pedido enviado ao fornecedor" });
+      toast({ title: mode === "quote" ? "Solicitação de cotação enviada" : "Pedido enviado ao fornecedor" });
       onClose();
     },
     onError: (err: Error) =>
@@ -329,7 +333,9 @@ function NotifySupplierDialog({
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent className="max-w-lg">
         <DialogHeader>
-          <DialogTitle className="text-base">Confirmar pedido ao fornecedor</DialogTitle>
+          <DialogTitle className="text-base">
+            {mode === "quote" ? "Solicitar cotação ao fornecedor" : "Confirmar pedido ao fornecedor"}
+          </DialogTitle>
           <DialogDescription>
             Confira os dados antes de enviar pelo WhatsApp. A mensagem inclui informações pessoais do cliente.
           </DialogDescription>
@@ -347,16 +353,23 @@ function NotifySupplierDialog({
             <pre className="max-h-72 overflow-auto whitespace-pre-wrap rounded-lg bg-background p-3 text-xs font-sans">
               {data?.message}
             </pre>
-            {data?.notifiedAt && (
+            {mode === "order" && data?.notifiedAt && (
               <p className="text-xs text-primary">Este fornecedor já foi avisado sobre esta compra.</p>
+            )}
+            {mode === "quote" && data?.quoteRequestedAt && (
+              <p className="text-xs text-primary">Uma solicitação já foi enviada. Você pode enviar novamente se precisar atualizar a cotação.</p>
             )}
             <Button
               className="w-full"
-              disabled={!data?.supplierPhone || Boolean(data?.notifiedAt) || sendMutation.isPending}
+              disabled={!data?.supplierPhone || (mode === "order" && Boolean(data?.notifiedAt)) || sendMutation.isPending}
               onClick={() => sendMutation.mutate()}
             >
               <MessageCircle className="mr-2 h-4 w-4" />
-              {sendMutation.isPending ? "Enviando…" : "Confirmar e enviar WhatsApp"}
+              {sendMutation.isPending
+                ? "Enviando…"
+                : mode === "quote"
+                  ? "Confirmar e pedir cotação pelo WhatsApp"
+                  : "Confirmar e enviar WhatsApp"}
             </Button>
           </>
         )}
@@ -383,6 +396,7 @@ export function ComprasSection({
   const [newOpen, setNewOpen] = useState(false);
   const [action, setAction] = useState<{ purchase: Purchase; kind: ActionKind } | null>(null);
   const [notifyPurchase, setNotifyPurchase] = useState<Purchase | null>(null);
+  const [quotePurchase, setQuotePurchase] = useState<Purchase | null>(null);
   const queryClient = useQueryClient();
   const { toast } = useToast();
 
@@ -477,9 +491,14 @@ export function ComprasSection({
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
                   {p.status === "cotacao" && (
-                    <Button size="sm" variant="secondary" className="h-7 text-xs" onClick={() => setAction({ purchase: p, kind: "comprar" })}>
-                      Registrar compra
-                    </Button>
+                    <>
+                      <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => setQuotePurchase(p)}>
+                        <MessageCircle className="w-3 h-3 mr-1" /> Pedir cotação
+                      </Button>
+                      <Button size="sm" variant="secondary" className="h-7 text-xs" onClick={() => setAction({ purchase: p, kind: "comprar" })}>
+                        Registrar compra
+                      </Button>
+                    </>
                   )}
                   {p.status === "comprada" && (
                     <>
@@ -526,7 +545,16 @@ export function ComprasSection({
       {notifyPurchase && (
         <NotifySupplierDialog
           purchase={notifyPurchase}
+          mode="order"
           onClose={() => setNotifyPurchase(null)}
+          invalidateKeys={allKeys}
+        />
+      )}
+      {quotePurchase && (
+        <NotifySupplierDialog
+          purchase={quotePurchase}
+          mode="quote"
+          onClose={() => setQuotePurchase(null)}
           invalidateKeys={allKeys}
         />
       )}
