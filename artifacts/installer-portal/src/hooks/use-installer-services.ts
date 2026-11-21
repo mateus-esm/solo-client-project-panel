@@ -9,6 +9,10 @@ export interface ServiceFile {
   createdAt: string;
 }
 
+export interface ServiceChecklistProgress {
+  [itemKey: string]: { done: boolean; notes?: string };
+}
+
 export interface TeamMember {
   id: number;
   accountId: number;
@@ -34,6 +38,7 @@ export interface Service {
   endereco: string | null;
   responsavelEmail: string | null;
   observacoes: string | null;
+  checklistData: ServiceChecklistProgress;
   valorFechado: number | null;
   formaPagamento: string | null;
   comprovanteUrl: string | null;
@@ -144,6 +149,65 @@ export function useUploadServiceFile() {
     },
     onSuccess: (data, variables) => {
       queryClient.invalidateQueries({ queryKey: ['installer', 'services', variables.id] });
+    },
+  });
+}
+
+export function useUpdateServiceChecklist() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({
+      id,
+      itemKey,
+      done,
+      notes,
+    }: {
+      id: number;
+      itemKey: string;
+      done?: boolean;
+      notes?: string;
+    }) => {
+      const res = await fetch(`/api/installer/services/${id}/checklist`, {
+        method: "PATCH",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ itemKey, done, notes }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.message ?? "Falha ao salvar checklist");
+      return data as { checklistData: ServiceChecklistProgress };
+    },
+    onSuccess: (_data, variables) => {
+      queryClient.invalidateQueries({ queryKey: ["installer", "services", variables.id] });
+    },
+  });
+}
+
+export function useUploadChecklistEvidence() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({
+      id,
+      itemKey,
+      file,
+    }: {
+      id: number;
+      itemKey: string;
+      file: File;
+    }) => {
+      const body = new FormData();
+      body.append("file", file);
+      const res = await fetch(`/api/installer/services/${id}/checklist/${encodeURIComponent(itemKey)}/evidence`, {
+        method: "POST",
+        credentials: "include",
+        body,
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.message ?? "Falha ao enviar evidência");
+      return data as ServiceFile;
+    },
+    onSuccess: (_data, variables) => {
+      queryClient.invalidateQueries({ queryKey: ["installer", "services", variables.id] });
     },
   });
 }

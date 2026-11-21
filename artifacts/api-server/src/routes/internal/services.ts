@@ -14,6 +14,7 @@ import { eq, and, desc, inArray, type SQL } from "drizzle-orm";
 import { z } from "zod/v4";
 import multer from "multer";
 import { ObjectStorageService } from "../../lib/objectStorage";
+import { serviceChecklistKey } from "../../lib/service-checklists";
 
 const router: IRouter = Router();
 const objectStorage = new ObjectStorageService();
@@ -430,6 +431,54 @@ router.post("/services/:id/comprovante/upload", uploadSingle, async (req, res) =
   } catch (err) {
     req.log.error({ err }, "Failed to upload comprovante");
     res.status(500).json({ message: "Internal server error" });
+  }
+});
+
+router.post("/services/:id/lighting-design/upload", uploadSingle, async (req, res) => {
+  const id = Number.parseInt(String(req.params.id), 10);
+  if (!Number.isInteger(id) || !req.file) {
+    res.status(400).json({ message: "Requisição inválida" });
+    return;
+  }
+  if (!["application/pdf", "image/jpeg", "image/png", "image/webp"].includes(req.file.mimetype)) {
+    res.status(400).json({ message: "Envie um PDF ou imagem JPG, PNG ou WebP." });
+    return;
+  }
+  try {
+    const [service] = await db
+      .select({ id: servicesTable.id, tipoServico: servicesTable.tipoServico })
+      .from(servicesTable)
+      .where(eq(servicesTable.id, id))
+      .limit(1);
+    if (!service) {
+      res.status(404).json({ message: "Serviço não encontrado" });
+      return;
+    }
+    if (serviceChecklistKey(service.tipoServico) !== "instalacao_usina") {
+      res.status(400).json({ message: "O projeto luminotécnico só pode ser anexado a serviços de instalação." });
+      return;
+    }
+    const uploadURL = await objectStorage.getObjectEntityUploadURL();
+    const objectPath = objectStorage.normalizeObjectEntityPath(uploadURL);
+    const storageResponse = await fetch(uploadURL, {
+      method: "PUT",
+      body: req.file.buffer,
+      headers: { "Content-Type": req.file.mimetype },
+    });
+    if (!storageResponse.ok) throw new Error("storage upload failed");
+    const [file] = await db
+      .insert(serviceFilesTable)
+      .values({
+        serviceId: id,
+        kind: "projeto_luminotecnico",
+        name: req.file.originalname,
+        url: `/api/storage${objectPath}`,
+      })
+      .returning();
+    res.status(201).json(file);
+  } catch (err) {
+    req.log.error({ err }, "Failed to upload service lighting design");
+    res.status(500).json({ message: "Falha ao enviar projeto luminotécnico" });
   }
 });
 

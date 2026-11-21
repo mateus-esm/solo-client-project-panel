@@ -132,6 +132,8 @@ export function supplyBadge(s: SupplySummary | undefined | null): {
 }
 
 export const SERVICE_TIPOS = [
+  "Instalação Usina",
+  "O&M",
   "Instalação",
   "Manutenção",
   "Visita Técnica",
@@ -445,7 +447,7 @@ export interface ChecklistItem {
 export interface ServiceFileItem {
   id: number;
   serviceId: number;
-  kind: "contrato_escopo" | "imagens_documentacao";
+  kind: string;
   name: string | null;
   url: string;
   createdAt: string;

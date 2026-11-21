@@ -1,4 +1,5 @@
 - [Checklist template mirror](checklist-template-mirror.md) — pipeline checklist templates/field defs exist in both the db schema package and the frontend; changes must be mirrored in both.
+- [Service checklist template mirror](service-checklist-template-mirror.md) — execution service checklists are mirrored in the API and installer portal; keep keys and completion rules synchronized.
 - [Financial visibility rules](financial-visibility-rules.md) — installer/technician APIs must allow-list fields (never leak internal costs); new file columns need storage-route auth checks.
 - [Zod v4 quirks](zod-v4-quirks.md) — z.record with an enum key demands every key; use z.partialRecord for sparse maps.
 - [Pipeline macro/sub-etapas](pipeline-macro-substages.md) — stage = macro-etapa, sub_stage = checklist-group slug; supply track replaces compras/logistica stages; scope/gates live in shared helpers.

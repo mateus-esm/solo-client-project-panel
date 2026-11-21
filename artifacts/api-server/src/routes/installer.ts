@@ -8,10 +8,11 @@ import {
   serviceFilesTable,
   type ServiceFile,
 } from "@workspace/db/schema";
-import { eq, and, desc, inArray } from "drizzle-orm";
+import { eq, and, desc, inArray, sql } from "drizzle-orm";
 import { z } from "zod/v4";
 import multer from "multer";
 import { ObjectStorageService } from "../lib/objectStorage";
+import { SERVICE_CHECKLISTS, serviceChecklistKey } from "../lib/service-checklists";
 import {
   hashPassword,
   verifyPassword,
@@ -269,6 +270,39 @@ router.patch("/installer/services/:id", requireInstaller, async (req: InstallerR
       res.status(404).json({ message: "Serviço não encontrado" });
       return;
     }
+    if (
+      parsed.data.status === "Concluído" &&
+      existing.status !== "Concluído"
+    ) {
+      const templateKey = serviceChecklistKey(existing.tipoServico);
+      const template = templateKey ? SERVICE_CHECKLISTS[templateKey] : null;
+      if (template) {
+        const progress = existing.checklistData ?? {};
+        const evidenceChecks = await Promise.all(template.items.map(async (item) => {
+          const state = progress[item.key];
+          if (!item.evidenceRequired || !state?.done) return { item, complete: Boolean(state?.done) };
+          const [evidence] = await db
+            .select({ id: serviceFilesTable.id })
+            .from(serviceFilesTable)
+            .where(
+              and(
+                eq(serviceFilesTable.serviceId, id),
+                eq(serviceFilesTable.kind, `evidence:${item.key}`),
+              ),
+            )
+            .limit(1);
+          return { item, complete: Boolean(evidence) };
+        }));
+        const pending = evidenceChecks.filter((entry) => !entry.complete).map((entry) => entry.item);
+        if (pending.length) {
+          res.status(409).json({
+            message: "Conclua todos os itens e anexe as evidências obrigatórias antes de finalizar.",
+            pendingItems: pending.map((item) => item.label),
+          });
+          return;
+        }
+      }
+    }
 
     const patch: Record<string, unknown> = { updatedAt: new Date() };
     if (parsed.data.status !== undefined) patch.status = parsed.data.status;
@@ -291,6 +325,134 @@ router.patch("/installer/services/:id", requireInstaller, async (req: InstallerR
     res.status(500).json({ message: "Internal server error" });
   }
 });
+
+const checklistItemUpdateSchema = z.object({
+  itemKey: z.string().min(1).max(100),
+  done: z.boolean().optional(),
+  notes: z.string().max(4000).optional(),
+});
+
+router.patch(
+  "/installer/services/:id/checklist",
+  requireInstaller,
+  async (req: InstallerRequest, res) => {
+    try {
+      const id = Number.parseInt(String(req.params.id), 10);
+      if (!Number.isInteger(id)) {
+        res.status(400).json({ message: "ID inválido" });
+        return;
+      }
+      const parsed = checklistItemUpdateSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ message: "Dados inválidos", errors: parsed.error.issues });
+        return;
+      }
+      const [service] = await db
+        .select()
+        .from(servicesTable)
+        .where(and(eq(servicesTable.id, id), eq(servicesTable.equipeExecucao, req.installer!.teamName)))
+        .limit(1);
+      if (!service) {
+        res.status(404).json({ message: "Serviço não encontrado" });
+        return;
+      }
+      if (service.status === "Concluído") {
+        res.status(409).json({ message: "Serviços concluídos não podem ser editados" });
+        return;
+      }
+      const templateKey = serviceChecklistKey(service.tipoServico);
+      const template = templateKey ? SERVICE_CHECKLISTS[templateKey] : null;
+      const item = template?.items.find((candidate) => candidate.key === parsed.data.itemKey);
+      if (!item) {
+        res.status(400).json({ message: "Item não pertence ao checklist deste serviço" });
+        return;
+      }
+      const current = service.checklistData ?? {};
+      const old = current[item.key] ?? { done: false };
+      const [updated] = await db
+        .update(servicesTable)
+        .set({
+          checklistData: sql<Record<string, { done: boolean; notes?: string }>>`
+            COALESCE(${servicesTable.checklistData}, '{}'::jsonb) ||
+            jsonb_build_object(
+              ${item.key},
+              jsonb_build_object(
+                'done', ${parsed.data.done ?? old.done},
+                'notes', ${parsed.data.notes ?? old.notes ?? ""}
+              )
+            )
+          `,
+          updatedAt: new Date(),
+        })
+        .where(eq(servicesTable.id, id))
+        .returning();
+      res.json({ checklistData: updated.checklistData });
+    } catch (err) {
+      req.log.error({ err }, "Failed to update installer service checklist");
+      res.status(500).json({ message: "Internal server error" });
+    }
+  },
+);
+
+router.post(
+  "/installer/services/:id/checklist/:itemKey/evidence",
+  requireInstaller,
+  uploadSingle,
+  async (req: InstallerRequest, res) => {
+    try {
+      const id = Number.parseInt(String(req.params.id), 10);
+      const itemKey = String(req.params.itemKey);
+      if (!Number.isInteger(id) || !req.file) {
+        res.status(400).json({ message: "Requisição inválida" });
+        return;
+      }
+      if (!ALLOWED_UPLOAD_TYPES.includes(req.file.mimetype)) {
+        res.status(400).json({ message: "Tipo de arquivo não permitido." });
+        return;
+      }
+      const [service] = await db
+        .select()
+        .from(servicesTable)
+        .where(and(eq(servicesTable.id, id), eq(servicesTable.equipeExecucao, req.installer!.teamName)))
+        .limit(1);
+      if (!service) {
+        res.status(404).json({ message: "Serviço não encontrado" });
+        return;
+      }
+      if (service.status === "Concluído") {
+        res.status(409).json({ message: "Serviços concluídos não podem ser editados" });
+        return;
+      }
+      const templateKey = serviceChecklistKey(service.tipoServico);
+      const template = templateKey ? SERVICE_CHECKLISTS[templateKey] : null;
+      if (!template?.items.some((item) => item.key === itemKey)) {
+        res.status(400).json({ message: "Item não pertence ao checklist deste serviço" });
+        return;
+      }
+      const uploadURL = await objectStorage.getObjectEntityUploadURL();
+      const objectPath = objectStorage.normalizeObjectEntityPath(uploadURL);
+      const gcsRes = await fetch(uploadURL, {
+        method: "PUT",
+        body: req.file.buffer,
+        headers: { "Content-Type": req.file.mimetype },
+      });
+      if (!gcsRes.ok) throw new Error("storage upload failed");
+      const [file] = await db
+        .insert(serviceFilesTable)
+        .values({
+          serviceId: id,
+          kind: `evidence:${itemKey}`,
+          name: req.file.originalname,
+          url: `/api/storage${objectPath}`,
+        })
+        .returning();
+      res.status(201).json(file);
+    } catch (err) {
+      req.log.error({ err }, "Failed to upload checklist evidence");
+      res.status(500).json({ message: "Falha ao enviar evidência" });
+    }
+  },
+);
 
 // ─── Accept the service contract ──────────────────────────────────────────────
 

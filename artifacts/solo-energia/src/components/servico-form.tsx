@@ -1,6 +1,6 @@
 import { useEffect, useState, useRef } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Trash2, Plus, Upload, FileSignature, CheckCircle2, Receipt } from "lucide-react";
+import { Trash2, Plus, Upload, FileSignature, CheckCircle2, Receipt, Image } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -308,6 +308,83 @@ function UploadSection({
           {service.contratoAceitoEm ? ` em ${new Date(service.contratoAceitoEm).toLocaleString("pt-BR")}` : ""}
         </p>
       )}
+    </div>
+  );
+}
+
+function LightingDesignSection({ service }: { service: ServiceItem }) {
+  const inputRef = useRef<HTMLInputElement>(null);
+  const queryClient = useQueryClient();
+  const { toast } = useToast();
+  const files = service.files.filter((file) => file.kind === "projeto_luminotecnico");
+  const upload = useMutation({
+    mutationFn: async (file: File) => {
+      const body = new FormData();
+      body.append("file", file);
+      const response = await fetch(`/api/internal/services/${service.id}/lighting-design/upload`, {
+        method: "POST",
+        credentials: "include",
+        body,
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.message ?? "Falha ao enviar projeto");
+      return data;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["internal-services"] });
+      toast({ title: "Projeto luminotécnico anexado", description: "A equipe de execução terá acesso ao arquivo." });
+    },
+    onError: (error: Error) => toast({ title: "Erro no envio", description: error.message, variant: "destructive" }),
+  });
+
+  return (
+    <div className="rounded-xl border border-primary/20 bg-primary/5 p-4">
+      <Label className="text-xs flex items-center gap-1.5"><Image className="h-3.5 w-3.5" /> Projeto luminotécnico para a equipe</Label>
+      <p className="mt-1 text-xs text-muted-foreground">PDF ou imagem. O arquivo fica privado e só aparece para a administração e a equipe deste serviço.</p>
+      <div className="mt-3 space-y-2">
+        {files.map((file) => (
+          <div key={file.id} className="flex items-center gap-2 text-sm">
+            <a href={file.url} target="_blank" rel="noreferrer" className="flex-1 truncate text-primary hover:underline">
+              {file.name || "Abrir projeto luminotécnico"}
+            </a>
+            <button
+              className="text-muted-foreground hover:text-destructive"
+              aria-label="Remover projeto luminotécnico"
+              onClick={async () => {
+                try {
+                  await api.del(`/internal/files/${file.id}`);
+                  await queryClient.invalidateQueries({ queryKey: ["internal-services"] });
+                } catch (error) {
+                  toast({ title: "Erro ao remover arquivo", description: (error as Error).message, variant: "destructive" });
+                }
+              }}
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        ))}
+      </div>
+      <input
+        ref={inputRef}
+        type="file"
+        accept="application/pdf,image/jpeg,image/png,image/webp"
+        className="hidden"
+        onChange={(event) => {
+          const file = event.target.files?.[0];
+          if (file) upload.mutate(file);
+          event.target.value = "";
+        }}
+      />
+      <Button
+        type="button"
+        size="sm"
+        variant="secondary"
+        className="mt-3 h-8"
+        disabled={upload.isPending}
+        onClick={() => inputRef.current?.click()}
+      >
+        {upload.isPending ? "Enviando..." : <><Upload className="mr-2 h-3.5 w-3.5" /> Anexar ou substituir</>}
+      </Button>
     </div>
   );
 }
@@ -735,6 +812,9 @@ export function ServicoFormDialog({
                   title="Imagens e Documentação"
                 />
               </div>
+              {["instalacao", "instalacao usina", "instalacao de usina"].includes(
+                (form.tipoServico || "").normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase().trim(),
+              ) && <LightingDesignSection service={service} />}
             </div>
           ) : (
             <p className="text-xs text-muted-foreground">

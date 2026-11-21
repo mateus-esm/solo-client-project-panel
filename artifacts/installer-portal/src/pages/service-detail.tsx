@@ -18,6 +18,7 @@ import { Label } from '@/components/ui/label';
 import { Separator } from '@/components/ui/separator';
 import { useToast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
+import { ServiceChecklist, serviceChecklistMissingItems } from '@/components/service-checklist';
 import {
   Dialog,
   DialogContent,
@@ -191,6 +192,7 @@ export default function ServiceDetail() {
 
   const statusConfig = getStatusConfig(service.status);
   const StatusIcon = statusConfig.icon;
+  const checklistMissing = serviceChecklistMissingItems(service);
 
   const handleUpdateStatus = () => {
     if (!statusConfig.next) return;
@@ -276,7 +278,7 @@ export default function ServiceDetail() {
                     statusConfig.next === 'Concluído' ? 'bg-green-600 hover:bg-green-700 text-white' : ''
                   )}
                   onClick={handleUpdateStatus}
-                  disabled={updateStatus.isPending}
+                  disabled={updateStatus.isPending || (statusConfig.next === 'Concluído' && checklistMissing.length > 0)}
                 >
                   {updateStatus.isPending ? (
                     <Loader2 className="w-5 h-5 animate-spin mr-2" />
@@ -289,6 +291,11 @@ export default function ServiceDetail() {
                 </Button>
               )}
             </div>
+            {statusConfig.next === 'Concluído' && checklistMissing.length > 0 && (
+              <p className="px-6 py-3 text-sm text-amber-700 dark:text-amber-300 bg-amber-500/10">
+                Para finalizar, conclua os {checklistMissing.length} itens/evidências pendentes no checklist abaixo.
+              </p>
+            )}
             
             <CardContent className="p-0">
               <div className="grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-border/40">
@@ -401,6 +408,8 @@ export default function ServiceDetail() {
 
           {/* Team escalation */}
           <ServiceTeamCard service={service} />
+
+          <ServiceChecklist service={service} />
 
           {/* Notes Section */}
           <Card className="border-border/60 shadow-sm">
