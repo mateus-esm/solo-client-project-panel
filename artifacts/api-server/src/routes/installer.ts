@@ -6,18 +6,31 @@ import {
   serviceTeamMembersTable,
   servicesTable,
   serviceFilesTable,
+  serviceWorkSessionsTable,
+  serviceDailyReportsTable,
   type ServiceFile,
 } from "@workspace/db/schema";
-import { eq, and, desc, inArray, or, sql } from "drizzle-orm";
+import { eq, and, desc, inArray, isNull, or, sql } from "drizzle-orm";
 import { z } from "zod/v4";
 import multer from "multer";
 import { ObjectStorageService } from "../lib/objectStorage";
+import { spDateString } from "../lib/execution";
 import { SERVICE_CHECKLISTS, serviceChecklistKey } from "../lib/service-checklists";
 import {
   buildServiceContract,
   isValidCpf,
   signServiceContractSchema,
 } from "../lib/service-proposal";
+import {
+  endExecutionSchema,
+  endMessageCode,
+  endMessageValues,
+  loadExecution,
+  notifyServiceGroup,
+  pendingChecklistItems,
+  startMessageValues,
+} from "../lib/execution";
+import { EXECUTION_TEMPLATE_CODES } from "../lib/execution-templates";
 import {
   hashPassword,
   verifyPassword,
@@ -290,7 +303,10 @@ router.get("/installer/services/:id", requireInstaller, async (req: InstallerReq
         service.equipeExecucao === req.installer!.teamName)
         ? await loadServiceMembers(id, req.installer!.id)
         : [];
-    res.json({ ...toInstallerService(service), files, members });
+    const execution = ["rascunho", "assinada"].includes(service.propostaStatus)
+      ? await loadExecution(id)
+      : [];
+    res.json({ ...toInstallerService(service), files, members, execution });
   } catch (err) {
     req.log.error({ err }, "Failed to get installer service");
     res.status(500).json({ message: "Internal server error" });
@@ -335,38 +351,15 @@ router.patch("/installer/services/:id", requireInstaller, async (req: InstallerR
       res.status(404).json({ message: "Serviço não encontrado" });
       return;
     }
+    // Iniciar e concluir passam pela execução ao vivo (avisos ao grupo + RDO).
     if (
-      parsed.data.status === "Concluído" &&
-      existing.status !== "Concluído"
+      (parsed.data.status === "Em Execução" || parsed.data.status === "Concluído") &&
+      parsed.data.status !== existing.status
     ) {
-      const templateKey = serviceChecklistKey(existing.tipoServico);
-      const template = templateKey ? SERVICE_CHECKLISTS[templateKey] : null;
-      if (template) {
-        const progress = existing.checklistData ?? {};
-        const evidenceChecks = await Promise.all(template.items.map(async (item) => {
-          const state = progress[item.key];
-          if (!item.evidenceRequired || !state?.done) return { item, complete: Boolean(state?.done) };
-          const [evidence] = await db
-            .select({ id: serviceFilesTable.id })
-            .from(serviceFilesTable)
-            .where(
-              and(
-                eq(serviceFilesTable.serviceId, id),
-                eq(serviceFilesTable.kind, `evidence:${item.key}`),
-              ),
-            )
-            .limit(1);
-          return { item, complete: Boolean(evidence) };
-        }));
-        const pending = evidenceChecks.filter((entry) => !entry.complete).map((entry) => entry.item);
-        if (pending.length) {
-          res.status(409).json({
-            message: "Conclua todos os itens e anexe as evidências obrigatórias antes de finalizar.",
-            pendingItems: pending.map((item) => item.label),
-          });
-          return;
-        }
-      }
+      res.status(409).json({
+        message: "Use “Iniciar serviço” e “Finalizar serviço” (com o RDO) para mudar o andamento.",
+      });
+      return;
     }
 
     const patch: Record<string, unknown> = { updatedAt: new Date() };
@@ -1135,5 +1128,253 @@ router.post(
     }
   },
 );
+
+// ─── Execução ao vivo e RDO ───────────────────────────────────────────────────
+
+const RDO_PHOTO_TYPES = ["image/jpeg", "image/png", "image/jpg", "image/webp", "image/heic", "image/heif"];
+
+async function findManagedService(req: InstallerRequest, id: number) {
+  const [service] = await db
+    .select()
+    .from(servicesTable)
+    .where(and(eq(servicesTable.id, id), installerServiceManageCondition(req.installer!.teamName, req.installer!.id)))
+    .limit(1);
+  return service ?? null;
+}
+
+class ExecutionError extends Error {
+  constructor(public httpStatus: number, message: string, public extra?: Record<string, unknown>) {
+    super(message);
+  }
+}
+
+function handleExecutionError(err: unknown, req: InstallerRequest, res: import("express").Response, what: string) {
+  if (err instanceof ExecutionError) {
+    res.status(err.httpStatus).json({ message: err.message, ...err.extra });
+    return;
+  }
+  req.log.error({ err }, what);
+  res.status(500).json({ message: "Internal server error" });
+}
+
+router.post("/installer/services/:id/execution/start", requireInstaller, async (req: InstallerRequest, res) => {
+  try {
+    const id = Number.parseInt(String(req.params.id), 10);
+    if (!Number.isInteger(id)) {
+      res.status(400).json({ message: "ID inválido" });
+      return;
+    }
+    if (!(await findManagedService(req, id))) {
+      res.status(404).json({ message: "Serviço não encontrado" });
+      return;
+    }
+    const members = await loadServiceMembers(id, req.installer!.id);
+
+    const { service, session } = await db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT id FROM services WHERE id = ${id} FOR UPDATE`);
+      const [current] = await tx.select().from(servicesTable).where(eq(servicesTable.id, id));
+      if (!current) throw new ExecutionError(404, "Serviço não encontrado");
+      if (current.status === "Concluído" || current.status === "Cancelado") {
+        throw new ExecutionError(409, "Este serviço já foi encerrado.");
+      }
+      const [open] = await tx
+        .select({ id: serviceWorkSessionsTable.id })
+        .from(serviceWorkSessionsTable)
+        .where(and(eq(serviceWorkSessionsTable.serviceId, id), isNull(serviceWorkSessionsTable.endedAt)))
+        .limit(1);
+      if (open) throw new ExecutionError(409, "O serviço já está em andamento hoje.");
+      const now = new Date();
+      const [created] = await tx
+        .insert(serviceWorkSessionsTable)
+        .values({
+          serviceId: id,
+          startedAt: now,
+          startedBy: req.installer!.name,
+          startedByAccountId: req.installer!.id,
+          teamOnSite: members.map((m) => m.name),
+        })
+        .returning();
+      const [updated] = await tx
+        .update(servicesTable)
+        .set({
+          status: "Em Execução",
+          dataInicio: current.dataInicio ?? now,
+          updatedAt: now,
+        })
+        .where(eq(servicesTable.id, id))
+        .returning();
+      return { service: updated, session: created };
+    });
+
+    const startNotify = await notifyServiceGroup(
+      service,
+      EXECUTION_TEMPLATE_CODES.inicio,
+      startMessageValues(service, session),
+    );
+    await db
+      .update(serviceWorkSessionsTable)
+      .set({ startNotify })
+      .where(eq(serviceWorkSessionsTable.id, session.id));
+
+    res.status(201).json({ ok: true, startNotify });
+  } catch (err) {
+    handleExecutionError(err, req, res, "Failed to start service execution");
+  }
+});
+
+router.post(
+  "/installer/services/:id/execution/photos",
+  requireInstaller,
+  uploadSingle,
+  async (req: InstallerRequest, res) => {
+    try {
+      const id = Number.parseInt(String(req.params.id), 10);
+      if (!Number.isInteger(id) || !req.file) {
+        res.status(400).json({ message: "Selecione uma foto" });
+        return;
+      }
+      if (!RDO_PHOTO_TYPES.includes(req.file.mimetype)) {
+        res.status(400).json({ message: "Envie uma imagem (JPG, PNG, WEBP ou HEIC)." });
+        return;
+      }
+      if (!(await findManagedService(req, id))) {
+        res.status(404).json({ message: "Serviço não encontrado" });
+        return;
+      }
+      const [session] = await db
+        .select()
+        .from(serviceWorkSessionsTable)
+        .where(and(eq(serviceWorkSessionsTable.serviceId, id), isNull(serviceWorkSessionsTable.endedAt)))
+        .limit(1);
+      if (!session) {
+        res.status(409).json({ message: "Inicie o serviço antes de anexar fotos do RDO." });
+        return;
+      }
+      const uploadURL = await objectStorage.getObjectEntityUploadURL();
+      const objectPath = objectStorage.normalizeObjectEntityPath(uploadURL);
+      const gcsRes = await fetch(uploadURL, {
+        method: "PUT",
+        body: req.file.buffer,
+        headers: { "Content-Type": req.file.mimetype },
+      });
+      if (!gcsRes.ok) {
+        res.status(502).json({ message: "Falha ao enviar para o armazenamento" });
+        return;
+      }
+      const [file] = await db
+        .insert(serviceFilesTable)
+        .values({
+          serviceId: id,
+          kind: `rdo:${session.id}`,
+          name: req.file.originalname || "Foto do RDO",
+          url: `/api/storage${objectPath}`,
+        })
+        .returning();
+      res.status(201).json(file);
+    } catch (err) {
+      req.log.error({ err }, "Failed to upload RDO photo");
+      res.status(500).json({ message: "Não foi possível salvar a foto" });
+    }
+  },
+);
+
+router.post("/installer/services/:id/execution/end", requireInstaller, async (req: InstallerRequest, res) => {
+  try {
+    const id = Number.parseInt(String(req.params.id), 10);
+    const parsed = endExecutionSchema.safeParse(req.body);
+    if (!Number.isInteger(id) || !parsed.success) {
+      res.status(400).json({
+        message: "Preencha os pontos obrigatórios do RDO.",
+        errors: parsed.success ? undefined : parsed.error.issues,
+      });
+      return;
+    }
+    if (!(await findManagedService(req, id))) {
+      res.status(404).json({ message: "Serviço não encontrado" });
+      return;
+    }
+    const { kind, rdo } = parsed.data;
+
+    const { service, session, report, endedAt } = await db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT id FROM services WHERE id = ${id} FOR UPDATE`);
+      const [current] = await tx.select().from(servicesTable).where(eq(servicesTable.id, id));
+      if (!current) throw new ExecutionError(404, "Serviço não encontrado");
+      const [open] = await tx
+        .select()
+        .from(serviceWorkSessionsTable)
+        .where(and(eq(serviceWorkSessionsTable.serviceId, id), isNull(serviceWorkSessionsTable.endedAt)))
+        .limit(1);
+      if (!open) throw new ExecutionError(409, "Não há dia de trabalho em andamento. Inicie o serviço primeiro.");
+
+      const [photo] = await tx
+        .select({ id: serviceFilesTable.id })
+        .from(serviceFilesTable)
+        .where(and(eq(serviceFilesTable.serviceId, id), eq(serviceFilesTable.kind, `rdo:${open.id}`)))
+        .limit(1);
+      if (!photo) throw new ExecutionError(409, "Anexe ao menos uma foto do dia ao RDO.");
+
+      if (kind === "final") {
+        const pending = await pendingChecklistItems(current);
+        if (pending.length) {
+          throw new ExecutionError(
+            409,
+            "Conclua todos os itens e anexe as evidências obrigatórias antes de finalizar.",
+            { pendingItems: pending },
+          );
+        }
+      }
+
+      const endedAt = new Date();
+      const [createdReport] = await tx
+        .insert(serviceDailyReportsTable)
+        .values({
+          serviceId: id,
+          sessionId: open.id,
+          reportDate: spDateString(open.startedAt),
+          modulesInstalled: rdo.modulesInstalled ?? null,
+          stringsDone: rdo.stringsDone ?? null,
+          hoursWorked: rdo.hoursWorked,
+          headcount: rdo.headcount,
+          progressPercent: rdo.progressPercent,
+          occurrences: rdo.occurrences || null,
+          difficulties: rdo.difficulties || null,
+          weather: rdo.weather,
+          safety: rdo.safety,
+          nextSteps: rdo.nextSteps || null,
+          submittedBy: req.installer!.name,
+        })
+        .returning();
+      const [closed] = await tx
+        .update(serviceWorkSessionsTable)
+        .set({ endedAt, endedBy: req.installer!.name, endKind: kind })
+        .where(eq(serviceWorkSessionsTable.id, open.id))
+        .returning();
+      const [updated] = await tx
+        .update(servicesTable)
+        .set(
+          kind === "final"
+            ? { status: "Concluído", dataTermino: endedAt, updatedAt: endedAt }
+            : { updatedAt: endedAt },
+        )
+        .where(eq(servicesTable.id, id))
+        .returning();
+      return { service: updated, session: closed, report: createdReport, endedAt };
+    });
+
+    const endNotify = await notifyServiceGroup(
+      service,
+      endMessageCode(kind),
+      endMessageValues(service, session, endedAt, report),
+    );
+    await db
+      .update(serviceWorkSessionsTable)
+      .set({ endNotify })
+      .where(eq(serviceWorkSessionsTable.id, session.id));
+
+    res.status(201).json({ ok: true, kind, endNotify });
+  } catch (err) {
+    handleExecutionError(err, req, res, "Failed to end service execution");
+  }
+});
 
 export default router;

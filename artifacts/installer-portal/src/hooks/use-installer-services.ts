@@ -23,6 +23,57 @@ export interface TeamMember {
   createdAt: string;
 }
 
+export interface NotifyResult {
+  status: 'enviado' | 'falhou';
+  error?: string | null;
+  at: string;
+}
+
+export interface DailyReport {
+  id: number;
+  reportDate: string;
+  modulesInstalled: number | null;
+  stringsDone: number | null;
+  hoursWorked: number;
+  headcount: number;
+  progressPercent: number;
+  occurrences: string | null;
+  difficulties: string | null;
+  weather: string;
+  safety: string;
+  nextSteps: string | null;
+  submittedBy: string;
+}
+
+export interface WorkSession {
+  id: number;
+  serviceId: number;
+  startedAt: string;
+  startedBy: string;
+  teamOnSite: string[];
+  endedAt: string | null;
+  endedBy: string | null;
+  endKind: 'dia' | 'final' | null;
+  startNotify: NotifyResult | null;
+  endNotify: NotifyResult | null;
+  reminderNotify: NotifyResult | null;
+  report: DailyReport | null;
+  photos: ServiceFile[];
+}
+
+export interface RdoInput {
+  modulesInstalled?: number | null;
+  stringsDone?: number | null;
+  hoursWorked: number;
+  headcount: number;
+  progressPercent: number;
+  occurrences?: string;
+  difficulties?: string;
+  weather: string;
+  safety: string;
+  nextSteps?: string;
+}
+
 export interface Service {
   id: number;
   projectId: number | null;
@@ -55,6 +106,7 @@ export interface Service {
   updatedAt: string;
   files: ServiceFile[];
   members?: TeamMember[];
+  execution?: WorkSession[];
   propostaEquipe: string | null;
   propostaStatus: 'rascunho' | 'enviada' | 'aceita' | 'recusada' | 'assinada' | null;
   propostaEscopo: string | null;
@@ -273,6 +325,67 @@ export function useUploadChecklistEvidence() {
     },
     onSuccess: (_data, variables) => {
       queryClient.invalidateQueries({ queryKey: ["installer", "services", variables.id] });
+    },
+  });
+}
+
+async function executionRequest(res: Response, fallback: string) {
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const pending = Array.isArray(data.pendingItems) ? ` Pendentes: ${data.pendingItems.join(', ')}.` : '';
+    throw new Error((data.message ?? fallback) + pending);
+  }
+  return data;
+}
+
+export function useStartExecution() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: number) =>
+      executionRequest(
+        await fetch(`/api/installer/services/${id}/execution/start`, { method: 'POST', credentials: 'include' }),
+        'Falha ao iniciar o serviço',
+      ) as Promise<{ ok: boolean; startNotify: NotifyResult }>,
+    onSuccess: (_d, id) => {
+      queryClient.invalidateQueries({ queryKey: ['installer', 'services'] });
+      queryClient.invalidateQueries({ queryKey: ['installer', 'services', String(id)] });
+    },
+  });
+}
+
+export function useUploadRdoPhoto() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, file }: { id: number; file: File }) => {
+      const body = new FormData();
+      body.append('file', file);
+      return executionRequest(
+        await fetch(`/api/installer/services/${id}/execution/photos`, { method: 'POST', credentials: 'include', body }),
+        'Falha ao enviar foto',
+      );
+    },
+    onSuccess: (_d, v) => {
+      queryClient.invalidateQueries({ queryKey: ['installer', 'services', String(v.id)] });
+    },
+  });
+}
+
+export function useEndExecution() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, kind, rdo }: { id: number; kind: 'dia' | 'final'; rdo: RdoInput }) =>
+      executionRequest(
+        await fetch(`/api/installer/services/${id}/execution/end`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ kind, rdo }),
+        }),
+        'Falha ao enviar o RDO',
+      ) as Promise<{ ok: boolean; kind: 'dia' | 'final'; endNotify: NotifyResult }>,
+    onSuccess: (_d, v) => {
+      queryClient.invalidateQueries({ queryKey: ['installer', 'services'] });
+      queryClient.invalidateQueries({ queryKey: ['installer', 'services', String(v.id)] });
     },
   });
 }

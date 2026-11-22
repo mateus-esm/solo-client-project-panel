@@ -30,6 +30,7 @@ import {
 } from "@/components/ui/command";
 import { Check, ChevronsUpDown } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
+import { ExecutionSection } from "@/components/execution-section";
 import {
   api,
   SERVICE_TIPOS,
@@ -1069,6 +1070,7 @@ export function ServicoFormDialog({
                 <UploadSection service={service} target="comprovante" title="Comprovante de pagamento" icon={Receipt} />
               </div>
               <MembersPicker service={service} teamName={service.equipeExecucao ?? ""} />
+              <ExecutionSection serviceId={service.id} />
               <div className="grid md:grid-cols-2 gap-3">
                 <FileSection service={service} kind="contrato_escopo" title="Contrato e Escopo (links)" />
                 <FileSection

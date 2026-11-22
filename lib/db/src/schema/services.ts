@@ -91,3 +91,59 @@ export const insertServiceFileSchema = createInsertSchema(serviceFilesTable).omi
 });
 export type InsertServiceFile = z.infer<typeof insertServiceFileSchema>;
 export type ServiceFile = typeof serviceFilesTable.$inferSelect;
+
+// ─── Execução ao vivo: sessões de trabalho e RDO ─────────────────────────────
+// Uma sessão = um dia de trabalho (início → fim do dia ou conclusão). Um serviço
+// de vários dias tem várias sessões; cada sessão encerrada tem um RDO.
+export const SESSION_END_KINDS = ["dia", "final"] as const;
+export type SessionEndKind = (typeof SESSION_END_KINDS)[number];
+
+/** Resultado do aviso ao grupo do WhatsApp: visível, nunca silencioso. */
+export interface NotifyResult {
+  status: "enviado" | "falhou";
+  error?: string | null;
+  at: string;
+}
+
+export const serviceWorkSessionsTable = pgTable("service_work_sessions", {
+  id: serial("id").primaryKey(),
+  serviceId: integer("service_id").notNull(),
+  startedAt: timestamp("started_at").defaultNow().notNull(),
+  startedBy: text("started_by").notNull(),
+  startedByAccountId: integer("started_by_account_id"),
+  /** Nomes de quem estava no local ao iniciar (membros da escalação ou a equipe). */
+  teamOnSite: jsonb("team_on_site").$type<string[]>().notNull().default([]),
+  endedAt: timestamp("ended_at"),
+  endedBy: text("ended_by"),
+  endKind: text("end_kind"), // dia | final
+  startNotify: jsonb("start_notify").$type<NotifyResult>(),
+  endNotify: jsonb("end_notify").$type<NotifyResult>(),
+  /** Dia (YYYY-MM-DD, America/Sao_Paulo) em que o lembrete das 17:30 já saiu. */
+  reminderDate: text("reminder_date"),
+  reminderNotify: jsonb("reminder_notify").$type<NotifyResult>(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+export type ServiceWorkSession = typeof serviceWorkSessionsTable.$inferSelect;
+
+export const serviceDailyReportsTable = pgTable("service_daily_reports", {
+  id: serial("id").primaryKey(),
+  serviceId: integer("service_id").notNull(),
+  sessionId: integer("session_id").notNull().unique(),
+  /** Dia do trabalho (YYYY-MM-DD, America/Sao_Paulo). */
+  reportDate: text("report_date").notNull(),
+  // Pontos objetivos
+  modulesInstalled: integer("modules_installed"),
+  stringsDone: integer("strings_done"),
+  hoursWorked: real("hours_worked").notNull(),
+  headcount: integer("headcount").notNull(),
+  progressPercent: integer("progress_percent").notNull(),
+  // Pontos qualitativos
+  occurrences: text("occurrences"),
+  difficulties: text("difficulties"),
+  weather: text("weather").notNull(),
+  safety: text("safety").notNull(),
+  nextSteps: text("next_steps"),
+  submittedBy: text("submitted_by").notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+export type ServiceDailyReport = typeof serviceDailyReportsTable.$inferSelect;

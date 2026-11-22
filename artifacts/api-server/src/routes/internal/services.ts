@@ -15,6 +15,7 @@ import { z } from "zod/v4";
 import multer from "multer";
 import { ObjectStorageService } from "../../lib/objectStorage";
 import { serviceChecklistKey } from "../../lib/service-checklists";
+import { loadExecution } from "../../lib/execution";
 import { sendServiceProposalSchema } from "../../lib/service-proposal";
 
 const router: IRouter = Router();
@@ -226,6 +227,20 @@ router.get("/services/:id", async (req, res) => {
     res.json({ ...service, files, members });
   } catch (err) {
     req.log.error({ err }, "Failed to get service");
+    res.status(500).json({ message: "Internal server error" });
+  }
+});
+
+router.get("/services/:id/execution", async (req, res) => {
+  try {
+    const id = parseInt(String(req.params.id), 10);
+    if (isNaN(id)) {
+      res.status(400).json({ message: "ID inválido" });
+      return;
+    }
+    res.json(await loadExecution(id));
+  } catch (err) {
+    req.log.error({ err }, "Failed to load service execution");
     res.status(500).json({ message: "Internal server error" });
   }
 });

@@ -82,6 +82,8 @@ export interface NotificationTemplate {
 
 const NOME: TemplateVar = { key: "nome", label: "Nome do cliente", auto: "primeiroNome" };
 
+import { EXECUTION_TEMPLATES } from "./execution-templates";
+
 export const NOTIFICATION_TEMPLATES: NotificationTemplate[] = [
   // ─── 01. Comercial / Fechamento ─────────────────────────────────────────────
   {
@@ -1001,6 +1003,7 @@ Concessionária: {{concessionaria}}
 
 Podem atualizar o status do processo por aqui? Precisamos saber se há alguma pendência aberta para acionarmos o cliente. ⚡`,
   },
+  ...EXECUTION_TEMPLATES,
 ];
 
 export const TEMPLATE_BY_CODE = new Map(NOTIFICATION_TEMPLATES.map((t) => [t.code, t]));

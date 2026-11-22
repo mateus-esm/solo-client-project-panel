@@ -19,6 +19,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Separator } from '@/components/ui/separator';
 import { useToast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
+import { ServiceExecutionCard } from '@/components/service-execution';
 import { ServiceChecklist, serviceChecklistMissingItems } from '@/components/service-checklist';
 import {
   Dialog,
@@ -492,21 +493,6 @@ export default function ServiceDetail() {
   const checklistMissing = serviceChecklistMissingItems(service);
   const hasConfirmedAssignment = Boolean(service.equipeExecucao);
 
-  const handleUpdateStatus = () => {
-    if (!statusConfig.next) return;
-    updateStatus.mutate(
-      { id: service.id, status: statusConfig.next, observacoes: notes },
-      {
-        onSuccess: () => {
-          toast({ title: 'Status atualizado com sucesso' });
-        },
-        onError: (err) => {
-          toast({ title: 'Erro ao atualizar status', description: err.message, variant: 'destructive' });
-        }
-      }
-    );
-  };
-
   const handleSaveNotes = () => {
     updateStatus.mutate(
       { id: service.id, observacoes: notes },
@@ -568,33 +554,7 @@ export default function ServiceDetail() {
                 </h2>
               </div>
               
-              {statusConfig.next && hasConfirmedAssignment && (
-                <Button 
-                  size="lg"
-                  className={cn(
-                    "whitespace-nowrap shadow-md",
-                    statusConfig.next === 'Concluído' ? 'bg-green-600 hover:bg-green-700 text-white' : ''
-                  )}
-                  onClick={handleUpdateStatus}
-                  disabled={updateStatus.isPending || (statusConfig.next === 'Concluído' && checklistMissing.length > 0)}
-                >
-                  {updateStatus.isPending ? (
-                    <Loader2 className="w-5 h-5 animate-spin mr-2" />
-                  ) : statusConfig.next === 'Concluído' ? (
-                    <CheckCircle2 className="w-5 h-5 mr-2" />
-                  ) : (
-                    <ArrowRight className="w-5 h-5 mr-2" />
-                  )}
-                  {statusConfig.nextLabel}
-                </Button>
-              )}
             </div>
-            {statusConfig.next === 'Concluído' && hasConfirmedAssignment && checklistMissing.length > 0 && (
-              <p className="px-6 py-3 text-sm text-amber-700 dark:text-amber-300 bg-amber-500/10">
-                Para finalizar, conclua os {checklistMissing.length} itens/evidências pendentes no checklist abaixo.
-              </p>
-            )}
-            
             <CardContent className="p-0">
               <div className="grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-border/40">
                 <div className="p-6 space-y-6">
@@ -717,6 +677,9 @@ export default function ServiceDetail() {
             <>
               {/* Team escalation */}
               <ServiceTeamCard service={service} />
+              {(service.propostaStatus === 'rascunho' || service.propostaStatus === 'assinada') && (
+                <ServiceExecutionCard service={service} checklistMissing={checklistMissing.length} />
+              )}
               <ServiceChecklist service={service} />
             </>
           )}
