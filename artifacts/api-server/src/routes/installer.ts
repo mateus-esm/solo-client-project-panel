@@ -8,11 +8,16 @@ import {
   serviceFilesTable,
   type ServiceFile,
 } from "@workspace/db/schema";
-import { eq, and, desc, inArray, sql } from "drizzle-orm";
+import { eq, and, desc, inArray, or, sql } from "drizzle-orm";
 import { z } from "zod/v4";
 import multer from "multer";
 import { ObjectStorageService } from "../lib/objectStorage";
 import { SERVICE_CHECKLISTS, serviceChecklistKey } from "../lib/service-checklists";
+import {
+  buildServiceContract,
+  isValidCpf,
+  signServiceContractSchema,
+} from "../lib/service-proposal";
 import {
   hashPassword,
   verifyPassword,
@@ -61,13 +66,51 @@ function toInstallerService(row: ServiceRow) {
     valorProposto: _vp,
     custoLogistica: _cl,
     outrosCustos: _oc,
+    propostaEquipeContaId: _proposalAccountId,
+    contratoAssinadoContaId: _signedAccountId,
     ...safe
   } = row;
-  return safe;
+  const proposalUnassigned = ["enviada", "aceita", "recusada"].includes(row.propostaStatus);
+  return {
+    ...safe,
+    valorFechado: proposalUnassigned ? null : row.valorFechado,
+    formaPagamento: proposalUnassigned ? null : row.formaPagamento,
+    pixConta: proposalUnassigned ? null : row.pixConta,
+    comprovanteUrl: proposalUnassigned ? null : row.comprovanteUrl,
+    contratoUrl: proposalUnassigned ? null : row.contratoUrl,
+  };
+}
+
+function installerServiceViewCondition(teamName: string, accountId: number) {
+  return or(
+    and(
+      eq(servicesTable.equipeExecucao, teamName),
+      eq(servicesTable.propostaStatus, "rascunho"),
+    ),
+    and(
+      eq(servicesTable.propostaEquipeContaId, accountId),
+      inArray(servicesTable.propostaStatus, ["enviada", "aceita", "recusada", "assinada"]),
+    ),
+  );
+}
+
+function installerServiceManageCondition(teamName: string, accountId: number) {
+  return or(
+    and(
+      eq(servicesTable.equipeExecucao, teamName),
+      eq(servicesTable.propostaStatus, "rascunho"),
+    ),
+    and(
+      eq(servicesTable.propostaEquipeContaId, accountId),
+      eq(servicesTable.propostaStatus, "assinada"),
+    ),
+  );
 }
 
 // Installer team members assigned to a service (joined with member details).
-async function loadServiceMembers(serviceId: number) {
+async function loadServiceMembers(serviceId: number, accountId?: number) {
+  const conditions = [eq(serviceTeamMembersTable.serviceId, serviceId)];
+  if (accountId !== undefined) conditions.push(eq(installerTeamMembersTable.accountId, accountId));
   const rows = await db
     .select({ member: installerTeamMembersTable })
     .from(serviceTeamMembersTable)
@@ -75,7 +118,7 @@ async function loadServiceMembers(serviceId: number) {
       installerTeamMembersTable,
       eq(serviceTeamMembersTable.memberId, installerTeamMembersTable.id)
     )
-    .where(eq(serviceTeamMembersTable.serviceId, serviceId));
+    .where(and(...conditions));
   return rows.map((r) => r.member);
 }
 
@@ -174,7 +217,18 @@ router.get("/installer/services", requireInstaller, async (req: InstallerRequest
     const services = await db
       .select()
       .from(servicesTable)
-      .where(eq(servicesTable.equipeExecucao, teamName))
+      .where(
+        or(
+          and(
+            eq(servicesTable.equipeExecucao, teamName),
+            eq(servicesTable.propostaStatus, "rascunho"),
+          ),
+          and(
+            eq(servicesTable.propostaEquipeContaId, req.installer!.id),
+            inArray(servicesTable.propostaStatus, ["enviada", "aceita", "recusada", "assinada"]),
+          ),
+        ),
+      )
       .orderBy(desc(servicesTable.dataExecucao), desc(servicesTable.id));
 
     const ids = services.map((s) => s.id);
@@ -193,7 +247,12 @@ router.get("/installer/services", requireInstaller, async (req: InstallerRequest
     }
 
     res.json(
-      services.map((s) => ({ ...toInstallerService(s), files: filesByService.get(s.id) ?? [] }))
+      services.map((s) => ({
+        ...toInstallerService(s),
+        files: ["rascunho", "assinada"].includes(s.propostaStatus)
+          ? filesByService.get(s.id) ?? []
+          : [],
+      }))
     );
   } catch (err) {
     req.log.error({ err }, "Failed to list installer services");
@@ -214,17 +273,23 @@ router.get("/installer/services/:id", requireInstaller, async (req: InstallerReq
       .where(
         and(
           eq(servicesTable.id, id),
-          eq(servicesTable.equipeExecucao, req.installer!.teamName)
+          installerServiceViewCondition(req.installer!.teamName, req.installer!.id),
         )
       );
     if (!service) {
       res.status(404).json({ message: "Serviço não encontrado" });
       return;
     }
-    const [files, members] = await Promise.all([
-      db.select().from(serviceFilesTable).where(eq(serviceFilesTable.serviceId, id)),
-      loadServiceMembers(id),
-    ]);
+    const files = ["rascunho", "assinada"].includes(service.propostaStatus)
+      ? await db.select().from(serviceFilesTable).where(eq(serviceFilesTable.serviceId, id))
+      : [];
+    const members =
+      (service.propostaStatus === "assinada" &&
+        service.propostaEquipeContaId === req.installer!.id) ||
+      (service.propostaStatus === "rascunho" &&
+        service.equipeExecucao === req.installer!.teamName)
+        ? await loadServiceMembers(id, req.installer!.id)
+        : [];
     res.json({ ...toInstallerService(service), files, members });
   } catch (err) {
     req.log.error({ err }, "Failed to get installer service");
@@ -263,7 +328,7 @@ router.patch("/installer/services/:id", requireInstaller, async (req: InstallerR
       .where(
         and(
           eq(servicesTable.id, id),
-          eq(servicesTable.equipeExecucao, req.installer!.teamName)
+          installerServiceManageCondition(req.installer!.teamName, req.installer!.id),
         )
       );
     if (!existing) {
@@ -350,7 +415,10 @@ router.patch(
       const [service] = await db
         .select()
         .from(servicesTable)
-        .where(and(eq(servicesTable.id, id), eq(servicesTable.equipeExecucao, req.installer!.teamName)))
+        .where(and(
+          eq(servicesTable.id, id),
+          installerServiceManageCondition(req.installer!.teamName, req.installer!.id),
+        ))
         .limit(1);
       if (!service) {
         res.status(404).json({ message: "Serviço não encontrado" });
@@ -413,7 +481,10 @@ router.post(
       const [service] = await db
         .select()
         .from(servicesTable)
-        .where(and(eq(servicesTable.id, id), eq(servicesTable.equipeExecucao, req.installer!.teamName)))
+        .where(and(
+          eq(servicesTable.id, id),
+          installerServiceManageCondition(req.installer!.teamName, req.installer!.id),
+        ))
         .limit(1);
       if (!service) {
         res.status(404).json({ message: "Serviço não encontrado" });
@@ -454,7 +525,142 @@ router.post(
   },
 );
 
-// ─── Accept the service contract ──────────────────────────────────────────────
+// ─── Proposal, contract generation, and in-app signature ──────────────────────
+
+const proposalDecisionSchema = z.object({
+  decision: z.enum(["aceitar", "recusar"]),
+});
+
+router.post("/installer/services/:id/proposal/respond", requireInstaller, async (req: InstallerRequest, res) => {
+  try {
+    const id = Number.parseInt(String(req.params.id), 10);
+    const parsed = proposalDecisionSchema.safeParse(req.body);
+    if (!Number.isInteger(id) || !parsed.success) {
+      res.status(400).json({ message: "Requisição inválida" });
+      return;
+    }
+    const now = new Date();
+    const updated = await db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT id FROM services WHERE id = ${id} FOR UPDATE`);
+      const [service] = await tx
+        .select()
+        .from(servicesTable)
+        .where(
+          and(
+            eq(servicesTable.id, id),
+            eq(servicesTable.propostaEquipeContaId, req.installer!.id),
+          ),
+        )
+        .limit(1);
+      if (!service) throw new Error("PROPOSAL_NOT_FOUND");
+      if (service.propostaStatus !== "enviada") throw new Error("PROPOSAL_NOT_PENDING");
+      const version = (service.contratoVersao ?? 0) + 1;
+      const [result] = await tx
+        .update(servicesTable)
+        .set(
+          parsed.data.decision === "aceitar"
+            ? {
+                propostaStatus: "aceita",
+                propostaRespondidaEm: now,
+                propostaRespondidaPor: req.installer!.name,
+                contratoStatus: "enviado",
+                contratoVersao: version,
+                contratoConteudo: buildServiceContract(service, version),
+                updatedAt: now,
+              }
+            : {
+                propostaStatus: "recusada",
+                propostaRespondidaEm: now,
+                propostaRespondidaPor: req.installer!.name,
+                updatedAt: now,
+              },
+        )
+        .where(eq(servicesTable.id, id))
+        .returning();
+      return result;
+    });
+    res.json(toInstallerService(updated));
+  } catch (err) {
+    if (err instanceof Error && err.message === "PROPOSAL_NOT_FOUND") {
+      res.status(404).json({ message: "Proposta não encontrada" });
+      return;
+    }
+    if (err instanceof Error && err.message === "PROPOSAL_NOT_PENDING") {
+      res.status(409).json({ message: "Esta proposta não está aguardando resposta" });
+      return;
+    }
+    req.log.error({ err }, "Failed to respond to service proposal");
+    res.status(500).json({ message: "Internal server error" });
+  }
+});
+
+router.post("/installer/services/:id/contract/sign", requireInstaller, async (req: InstallerRequest, res) => {
+  try {
+    const id = Number.parseInt(String(req.params.id), 10);
+    const parsed = signServiceContractSchema.safeParse(req.body);
+    if (!Number.isInteger(id) || !parsed.success || !isValidCpf(parsed.data?.cpf ?? "")) {
+      res.status(400).json({ message: "Informe nome completo, CPF válido e confirme a assinatura." });
+      return;
+    }
+
+    const updated = await db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT id FROM services WHERE id = ${id} FOR UPDATE`);
+      const [service] = await tx
+        .select()
+        .from(servicesTable)
+        .where(
+          and(
+            eq(servicesTable.id, id),
+            eq(servicesTable.propostaEquipeContaId, req.installer!.id),
+          ),
+        )
+        .limit(1);
+      if (!service) throw new Error("SERVICE_NOT_FOUND");
+      if (service.propostaStatus !== "aceita" || !service.contratoConteudo || !service.contratoVersao) {
+        throw new Error("CONTRACT_NOT_READY");
+      }
+      if (service.contratoAssinadoEm) throw new Error("CONTRACT_ALREADY_SIGNED");
+      const now = new Date();
+      const [signed] = await tx
+        .update(servicesTable)
+        .set({
+          propostaStatus: "assinada",
+          contratoStatus: "aceito",
+          contratoAssinadoEm: now,
+          contratoAssinadoPor: parsed.data.fullName,
+          contratoAssinadoCpf: parsed.data.cpf,
+          contratoAssinadoContaId: req.installer!.id,
+          contratoAceitoEm: now,
+          contratoAceitoPor: parsed.data.fullName,
+          equipeExecucao: service.propostaEquipe,
+          valorFechado: service.propostaValor,
+          formaPagamento: service.propostaFormaPagamento,
+          updatedAt: now,
+        })
+        .where(eq(servicesTable.id, id))
+        .returning();
+      return signed;
+    });
+    res.json(toInstallerService(updated));
+  } catch (err) {
+    if (err instanceof Error && err.message === "SERVICE_NOT_FOUND") {
+      res.status(404).json({ message: "Proposta não encontrada" });
+      return;
+    }
+    if (err instanceof Error && err.message === "CONTRACT_NOT_READY") {
+      res.status(409).json({ message: "O contrato ainda não está disponível para assinatura" });
+      return;
+    }
+    if (err instanceof Error && err.message === "CONTRACT_ALREADY_SIGNED") {
+      res.status(409).json({ message: "Este contrato já foi assinado" });
+      return;
+    }
+    req.log.error({ err }, "Failed to sign service contract");
+    res.status(500).json({ message: "Internal server error" });
+  }
+});
+
+// ─── Legacy uploaded contract acceptance ──────────────────────────────────────
 
 router.post("/installer/services/:id/contract/accept", requireInstaller, async (req: InstallerRequest, res) => {
   try {
@@ -469,7 +675,7 @@ router.post("/installer/services/:id/contract/accept", requireInstaller, async (
       .where(
         and(
           eq(servicesTable.id, id),
-          eq(servicesTable.equipeExecucao, req.installer!.teamName)
+          installerServiceManageCondition(req.installer!.teamName, req.installer!.id),
         )
       );
     if (!existing) {
@@ -550,7 +756,10 @@ router.get("/installer/financeiro", requireInstaller, async (req: InstallerReque
         comprovanteUrl: servicesTable.comprovanteUrl,
       })
       .from(servicesTable)
-      .where(eq(servicesTable.equipeExecucao, req.installer!.teamName))
+      .where(and(
+        installerServiceManageCondition(req.installer!.teamName, req.installer!.id),
+        inArray(servicesTable.propostaStatus, ["rascunho", "assinada"]),
+      ))
       .orderBy(desc(servicesTable.dataExecucao), desc(servicesTable.id));
 
     let recebido = 0;
@@ -760,7 +969,10 @@ router.put("/installer/services/:id/members", requireInstaller, async (req: Inst
       .select()
       .from(servicesTable)
       .where(
-        and(eq(servicesTable.id, id), eq(servicesTable.equipeExecucao, req.installer!.teamName))
+        and(
+          eq(servicesTable.id, id),
+          installerServiceManageCondition(req.installer!.teamName, req.installer!.id),
+        )
       );
     if (!service) {
       res.status(404).json({ message: "Serviço não encontrado" });
@@ -798,7 +1010,7 @@ router.put("/installer/services/:id/members", requireInstaller, async (req: Inst
         })
         .where(eq(servicesTable.id, id));
     });
-    const members = await loadServiceMembers(id);
+    const members = await loadServiceMembers(id, req.installer!.id);
     const [updated] = await db.select().from(servicesTable).where(eq(servicesTable.id, id));
     res.json({ ...toInstallerService(updated), members });
   } catch (err) {
@@ -835,7 +1047,7 @@ router.post("/installer/services/:id/photos", requireInstaller, async (req: Inst
       .where(
         and(
           eq(servicesTable.id, id),
-          eq(servicesTable.equipeExecucao, req.installer!.teamName)
+          installerServiceManageCondition(req.installer!.teamName, req.installer!.id),
         )
       );
     if (!service) {
@@ -886,7 +1098,7 @@ router.post(
         .where(
           and(
             eq(servicesTable.id, id),
-            eq(servicesTable.equipeExecucao, req.installer!.teamName),
+            installerServiceManageCondition(req.installer!.teamName, req.installer!.id),
           ),
         );
       if (!service) {

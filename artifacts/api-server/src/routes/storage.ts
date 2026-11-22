@@ -35,7 +35,16 @@ async function installerOwnsFile(
     .from(servicesTable)
     .where(
       and(
-        eq(servicesTable.equipeExecucao, teamName),
+        or(
+          and(
+            eq(servicesTable.equipeExecucao, teamName),
+            eq(servicesTable.propostaStatus, "rascunho"),
+          ),
+          and(
+            eq(servicesTable.propostaEquipeContaId, accountId),
+            eq(servicesTable.propostaStatus, "assinada"),
+          ),
+        ),
         or(eq(servicesTable.contratoUrl, fileUrl), eq(servicesTable.comprovanteUrl, fileUrl))
       )
     )
@@ -47,7 +56,16 @@ async function installerOwnsFile(
     .innerJoin(servicesTable, eq(serviceFilesTable.serviceId, servicesTable.id))
     .where(
       and(
-        eq(servicesTable.equipeExecucao, teamName),
+        or(
+          and(
+            eq(servicesTable.equipeExecucao, teamName),
+            eq(servicesTable.propostaStatus, "rascunho"),
+          ),
+          and(
+            eq(servicesTable.propostaEquipeContaId, accountId),
+            eq(servicesTable.propostaStatus, "assinada"),
+          ),
+        ),
         eq(serviceFilesTable.url, fileUrl),
       ),
     )

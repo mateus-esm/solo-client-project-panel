@@ -55,6 +55,21 @@ export interface Service {
   updatedAt: string;
   files: ServiceFile[];
   members?: TeamMember[];
+  propostaEquipe: string | null;
+  propostaStatus: 'rascunho' | 'enviada' | 'aceita' | 'recusada' | 'assinada' | null;
+  propostaEscopo: string | null;
+  propostaValor: number | null;
+  propostaFormaPagamento: string | null;
+  propostaCondicoesPagamento: string | null;
+  propostaEnviadaEm: string | null;
+  propostaRespondidaEm: string | null;
+  propostaRespondidaPor: string | null;
+  contratoTermos: string | null;
+  contratoConteudo: string | null;
+  contratoVersao: string | number | null;
+  contratoAssinadoEm: string | null;
+  contratoAssinadoPor: string | null;
+  contratoAssinadoCpf: string | null;
 }
 
 export function useInstallerServices() {
@@ -125,6 +140,56 @@ export function useAcceptContract() {
     onSuccess: (_data, id) => {
       queryClient.invalidateQueries({ queryKey: ['installer', 'services'] });
       queryClient.invalidateQueries({ queryKey: ['installer', 'services', id] });
+    },
+  });
+}
+
+export function useRespondToServiceProposal() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, decision }: { id: number; decision: 'aceitar' | 'recusar' }) => {
+      const res = await fetch(`/api/installer/services/${id}/proposal/respond`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ decision }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.message ?? 'Falha ao responder à proposta');
+      return data;
+    },
+    onSuccess: (_data, variables) => {
+      queryClient.invalidateQueries({ queryKey: ['installer', 'services'] });
+      queryClient.invalidateQueries({ queryKey: ['installer', 'services', variables.id] });
+    },
+  });
+}
+
+export function useSignServiceContract() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({
+      id,
+      fullName,
+      cpf,
+    }: {
+      id: number;
+      fullName: string;
+      cpf: string;
+    }) => {
+      const res = await fetch(`/api/installer/services/${id}/contract/sign`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ fullName, cpf, confirm: true }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.message ?? 'Falha ao assinar contrato');
+      return data;
+    },
+    onSuccess: (_data, variables) => {
+      queryClient.invalidateQueries({ queryKey: ['installer', 'services'] });
+      queryClient.invalidateQueries({ queryKey: ['installer', 'services', variables.id] });
     },
   });
 }

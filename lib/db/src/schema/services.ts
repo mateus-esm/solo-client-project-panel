@@ -31,6 +31,24 @@ export const servicesTable = pgTable("services", {
   formaPagamento: text("forma_pagamento"),
   pixConta: text("pix_conta"),
   comprovanteUrl: text("comprovante_url"),
+  // Service-team proposal and in-app contract signature lifecycle.
+  propostaEquipe: text("proposta_equipe"),
+  propostaEquipeContaId: integer("proposta_equipe_conta_id"),
+  propostaStatus: text("proposta_status").notNull().default("rascunho"), // rascunho | enviada | aceita | recusada | assinada
+  propostaEscopo: text("proposta_escopo"),
+  propostaValor: real("proposta_valor"),
+  propostaFormaPagamento: text("proposta_forma_pagamento"),
+  propostaCondicoesPagamento: text("proposta_condicoes_pagamento"),
+  propostaEnviadaEm: timestamp("proposta_enviada_em"),
+  propostaRespondidaEm: timestamp("proposta_respondida_em"),
+  propostaRespondidaPor: text("proposta_respondida_por"),
+  contratoTermos: text("contrato_termos"),
+  contratoConteudo: text("contrato_conteudo"),
+  contratoVersao: integer("contrato_versao"),
+  contratoAssinadoEm: timestamp("contrato_assinado_em"),
+  contratoAssinadoPor: text("contrato_assinado_por"),
+  contratoAssinadoCpf: text("contrato_assinado_cpf"),
+  contratoAssinadoContaId: integer("contrato_assinado_conta_id"),
   // Contrato de prestação de serviço
   contratoUrl: text("contrato_url"),
   contratoStatus: text("contrato_status").notNull().default("pendente"), // pendente | enviado | aceito

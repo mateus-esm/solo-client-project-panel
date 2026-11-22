@@ -1,0 +1,18 @@
+ALTER TABLE services
+  ADD COLUMN IF NOT EXISTS proposta_equipe text,
+  ADD COLUMN IF NOT EXISTS proposta_equipe_conta_id integer,
+  ADD COLUMN IF NOT EXISTS proposta_status text NOT NULL DEFAULT 'rascunho',
+  ADD COLUMN IF NOT EXISTS proposta_escopo text,
+  ADD COLUMN IF NOT EXISTS proposta_valor real,
+  ADD COLUMN IF NOT EXISTS proposta_forma_pagamento text,
+  ADD COLUMN IF NOT EXISTS proposta_condicoes_pagamento text,
+  ADD COLUMN IF NOT EXISTS proposta_enviada_em timestamp,
+  ADD COLUMN IF NOT EXISTS proposta_respondida_em timestamp,
+  ADD COLUMN IF NOT EXISTS proposta_respondida_por text,
+  ADD COLUMN IF NOT EXISTS contrato_termos text,
+  ADD COLUMN IF NOT EXISTS contrato_conteudo text,
+  ADD COLUMN IF NOT EXISTS contrato_versao integer,
+  ADD COLUMN IF NOT EXISTS contrato_assinado_em timestamp,
+  ADD COLUMN IF NOT EXISTS contrato_assinado_por text,
+  ADD COLUMN IF NOT EXISTS contrato_assinado_cpf text,
+  ADD COLUMN IF NOT EXISTS contrato_assinado_conta_id integer;

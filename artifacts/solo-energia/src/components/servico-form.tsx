@@ -38,6 +38,7 @@ import {
   type InternalProject,
   type ServiceItem,
   type InstallerAccount,
+  formatBRL,
 } from "@/lib/internal-api";
 
 const NONE = "__none__";
@@ -72,6 +73,31 @@ interface FormState {
   formaPagamento: string;
   pixConta: string;
 }
+
+interface ProposalFormState {
+  teamName: string;
+  scope: string;
+  agreedValue: string;
+  paymentMethod: string;
+  paymentConditions: string;
+  contractTerms: string;
+}
+
+function starterContractTerms(serviceType: string): string {
+  const normalized = serviceType.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
+  const installation = normalized.includes("instal") || normalized.includes("renov");
+  return installation
+    ? "A equipe executará os serviços de instalação ou renovação descritos no escopo aprovado, observando as orientações técnicas, normas de segurança aplicáveis e o cronograma combinado. A equipe deverá utilizar o portal da equipe da Solo Energia para acompanhar o serviço e manter atualizadas as informações obrigatórias, incluindo andamento, datas, registros da execução, evidências e eventuais impedimentos. Alterações de escopo ou custo deverão ser comunicadas e aprovadas antes de sua execução. As partes alinharão acesso ao local, materiais e condições necessárias para o trabalho."
+    : "A equipe executará os serviços descritos no escopo aprovado, observando as orientações técnicas, normas de segurança aplicáveis e o cronograma combinado. A equipe deverá utilizar o portal da equipe da Solo Energia para acompanhar o serviço e manter atualizadas as informações obrigatórias, incluindo andamento, datas, registros da execução, evidências e eventuais impedimentos. Alterações de escopo ou custo deverão ser comunicadas e aprovadas antes de sua execução. As partes alinharão acesso ao local e condições necessárias para o trabalho.";
+}
+
+const PROPOSAL_STATUS_LABELS: Record<NonNullable<ServiceItem["propostaStatus"]>, string> = {
+  rascunho: "Rascunho",
+  enviada: "Enviada",
+  aceita: "Aceita",
+  recusada: "Recusada",
+  assinada: "Assinada",
+};
 
 const EMPTY: FormState = {
   name: "",
@@ -397,8 +423,16 @@ function MembersPicker({ service, teamName }: { service: ServiceItem; teamName: 
     queryKey: ["internal-installers"],
     queryFn: () => api.get<InstallerAccount[]>("/internal/installers"),
   });
-  const account = (accounts ?? []).find((a) => a.teamName === teamName);
-  const assignedIds = new Set((service.members ?? []).map((m) => m.id));
+  const account = (accounts ?? []).find((a) =>
+    service.propostaStatus === "assinada" && service.propostaEquipeContaId
+      ? a.id === service.propostaEquipeContaId
+      : a.teamName === teamName,
+  );
+  const assignedIds = new Set(
+    (service.members ?? [])
+      .filter((member) => member.accountId === account?.id)
+      .map((member) => member.id),
+  );
 
   const save = useMutation({
     mutationFn: (memberIds: number[]) =>
@@ -513,6 +547,14 @@ export function ServicoFormDialog({
   service: ServiceItem | null;
 }) {
   const [form, setForm] = useState<FormState>(EMPTY);
+  const [proposal, setProposal] = useState<ProposalFormState>({
+    teamName: "",
+    scope: "",
+    agreedValue: "",
+    paymentMethod: "",
+    paymentConditions: "",
+    contractTerms: starterContractTerms(SERVICE_TIPOS[0]),
+  });
   const { toast } = useToast();
   const queryClient = useQueryClient();
 
@@ -558,7 +600,7 @@ export function ServicoFormDialog({
         dataExecucao: toLocalInput(service.dataExecucao),
         dataInicio: toLocalInput(service.dataInicio),
         dataTermino: toLocalInput(service.dataTermino),
-        equipeExecucao: service.equipeExecucao ?? "",
+        equipeExecucao: service.propostaEquipe ?? service.equipeExecucao ?? "",
         endereco: service.endereco ?? "",
         responsavelEmail: service.responsavelEmail ?? "",
         observacoes: service.observacoes ?? "",
@@ -569,8 +611,24 @@ export function ServicoFormDialog({
         formaPagamento: service.formaPagamento ?? "",
         pixConta: service.pixConta ?? "",
       });
+      setProposal({
+        teamName: service.propostaEquipe ?? service.equipeExecucao ?? "",
+        scope: service.propostaEscopo ?? "",
+        agreedValue: service.propostaValor != null ? String(service.propostaValor) : "",
+        paymentMethod: service.propostaFormaPagamento ?? "",
+        paymentConditions: service.propostaCondicoesPagamento ?? "",
+        contractTerms: service.contratoTermos ?? starterContractTerms(service.tipoServico ?? SERVICE_TIPOS[0]),
+      });
     } else {
       setForm(EMPTY);
+      setProposal({
+        teamName: "",
+        scope: "",
+        agreedValue: "",
+        paymentMethod: "",
+        paymentConditions: "",
+        contractTerms: starterContractTerms(SERVICE_TIPOS[0]),
+      });
     }
   }, [open, service]);
 
@@ -585,7 +643,9 @@ export function ServicoFormDialog({
     dataExecucao: form.dataExecucao ? new Date(form.dataExecucao).toISOString() : null,
     dataInicio: form.dataInicio ? new Date(form.dataInicio).toISOString() : null,
     dataTermino: form.dataTermino ? new Date(form.dataTermino).toISOString() : null,
-    equipeExecucao: form.equipeExecucao || null,
+    // A equipe escolhida neste formulário é o alvo da proposta, não uma atribuição.
+    // Só a assinatura confirma a equipe; salvar a ficha preserva a atribuição atual.
+    equipeExecucao: service?.equipeExecucao ?? null,
     endereco: form.endereco || null,
     responsavelEmail: form.responsavelEmail || null,
     observacoes: form.observacoes || null,
@@ -609,6 +669,38 @@ export function ServicoFormDialog({
     },
     onError: (err: Error) =>
       toast({ title: "Erro ao salvar", description: err.message, variant: "destructive" }),
+  });
+
+  const proposalLocked = service?.propostaStatus === "aceita" || service?.propostaStatus === "assinada";
+  const proposalCanSend =
+    !!service &&
+    !proposalLocked &&
+    proposal.teamName.trim().length > 0 &&
+    proposal.scope.trim().length >= 10 &&
+    Number(proposal.agreedValue) > 0 &&
+    proposal.paymentMethod.trim().length > 0 &&
+    proposal.paymentConditions.trim().length > 0 &&
+    proposal.contractTerms.trim().length >= 10;
+
+  const sendProposalMutation = useMutation({
+    mutationFn: () => {
+      if (!service) throw new Error("Salve o serviço antes de enviar a proposta.");
+      return api.post<ServiceItem>(`/internal/services/${service.id}/proposal/send`, {
+        teamName: proposal.teamName.trim(),
+        scope: proposal.scope.trim(),
+        agreedValue: Number(proposal.agreedValue),
+        paymentMethod: proposal.paymentMethod.trim(),
+        paymentConditions: proposal.paymentConditions.trim(),
+        contractTerms: proposal.contractTerms.trim(),
+      });
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["internal-services"] });
+      toast({ title: "Proposta enviada", description: "A equipe proposta receberá os termos para análise." });
+      onOpenChange(false);
+    },
+    onError: (err: Error) =>
+      toast({ title: "Erro ao enviar proposta", description: err.message, variant: "destructive" }),
   });
 
   const set =
@@ -686,12 +778,17 @@ export function ServicoFormDialog({
 
           <div className="grid md:grid-cols-2 gap-3">
             <div>
-              <Label>Equipe de execução</Label>
+              <Label htmlFor="proposal-team">Equipe para a proposta</Label>
               <Select
                 value={form.equipeExecucao || NONE}
-                onValueChange={(v) => setForm((f) => ({ ...f, equipeExecucao: v === NONE ? "" : v }))}
+                onValueChange={(v) => {
+                  const teamName = v === NONE ? "" : v;
+                  setForm((f) => ({ ...f, equipeExecucao: teamName }));
+                  setProposal((current) => ({ ...current, teamName }));
+                }}
+                disabled={proposalLocked}
               >
-                <SelectTrigger>
+                <SelectTrigger id="proposal-team" data-testid="select-proposal-team">
                   <SelectValue placeholder="Sem equipe" />
                 </SelectTrigger>
                 <SelectContent>
@@ -706,6 +803,11 @@ export function ServicoFormDialog({
                   ))}
                 </SelectContent>
               </Select>
+              {service?.equipeExecucao && (
+                <p className="mt-1 text-xs text-muted-foreground" data-testid="text-current-assigned-team">
+                  Atribuição atual: {service.equipeExecucao}. A proposta não altera essa atribuição.
+                </p>
+              )}
             </div>
             <div>
               <Label>Responsável (e-mail)</Label>
@@ -797,13 +899,176 @@ export function ServicoFormDialog({
             <Textarea value={form.observacoes} onChange={set("observacoes")} rows={3} />
           </div>
 
+          <section className="rounded-xl border border-primary/20 bg-primary/5 p-4 space-y-4" aria-labelledby="proposal-heading">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h3 id="proposal-heading" className="text-sm font-semibold">Proposta e assinatura</h3>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  Prepare os termos para a equipe. A equipe proposta não será atribuída ao serviço até a assinatura.
+                </p>
+              </div>
+              <div
+                data-testid="status-proposta"
+                aria-live="polite"
+                className="rounded-full border border-primary/20 bg-background px-3 py-1 text-xs font-medium"
+              >
+                Status: {service?.propostaStatus ? PROPOSAL_STATUS_LABELS[service.propostaStatus] : "Sem proposta"}
+              </div>
+            </div>
+
+            <p className="text-sm" data-testid="text-equipe-proposta">
+              <span className="text-muted-foreground">Equipe selecionada para a proposta: </span>
+              <span className="font-medium">{proposal.teamName || "Nenhuma selecionada"}</span>
+            </p>
+
+            <div className="grid gap-3 md:grid-cols-2">
+              <div>
+                <Label htmlFor="proposal-value">Valor acordado (R$)</Label>
+                <Input
+                  id="proposal-value"
+                  data-testid="input-proposal-value"
+                  type="number"
+                  min="0.01"
+                  step="0.01"
+                  value={proposal.agreedValue}
+                  onChange={(event) => setProposal((current) => ({ ...current, agreedValue: event.target.value }))}
+                  disabled={proposalLocked}
+                />
+              </div>
+              <div className="md:col-span-2">
+                <Label htmlFor="proposal-scope">Escopo do trabalho</Label>
+                <Textarea
+                  id="proposal-scope"
+                  data-testid="input-proposal-scope"
+                  value={proposal.scope}
+                  onChange={(event) => setProposal((current) => ({ ...current, scope: event.target.value }))}
+                  rows={3}
+                  minLength={10}
+                  disabled={proposalLocked}
+                  placeholder="Descreva os serviços, entregas e limites do trabalho."
+                />
+              </div>
+              <div>
+                <Label htmlFor="proposal-payment-method">Forma de pagamento</Label>
+                <Input
+                  id="proposal-payment-method"
+                  data-testid="input-proposal-payment-method"
+                  value={proposal.paymentMethod}
+                  onChange={(event) => setProposal((current) => ({ ...current, paymentMethod: event.target.value }))}
+                  disabled={proposalLocked}
+                  placeholder="PIX, transferência, etc."
+                />
+              </div>
+              <div>
+                <Label htmlFor="proposal-payment-conditions">Condições de pagamento</Label>
+                <Textarea
+                  id="proposal-payment-conditions"
+                  data-testid="input-proposal-payment-conditions"
+                  value={proposal.paymentConditions}
+                  onChange={(event) => setProposal((current) => ({ ...current, paymentConditions: event.target.value }))}
+                  rows={2}
+                  disabled={proposalLocked}
+                  placeholder="Ex.: entrada e saldo na conclusão"
+                />
+              </div>
+              <div className="md:col-span-2">
+                <Label htmlFor="proposal-contract-terms">Termos iniciais do contrato</Label>
+                <Textarea
+                  id="proposal-contract-terms"
+                  data-testid="input-proposal-contract-terms"
+                  value={proposal.contractTerms}
+                  onChange={(event) => setProposal((current) => ({ ...current, contractTerms: event.target.value }))}
+                  rows={6}
+                  minLength={10}
+                  disabled={proposalLocked}
+                />
+                <p className="mt-1.5 text-xs text-amber-700 dark:text-amber-300">
+                  Texto-base para revisão. É um rascunho inicial e exige análise jurídica antes do uso; não representa garantia de suficiência legal.
+                </p>
+              </div>
+            </div>
+
+            {service?.propostaStatus && service.propostaStatus !== "rascunho" && (
+              <div className="rounded-lg border border-border/70 bg-background/70 p-3 space-y-1 text-xs" data-testid="content-proposal-details">
+                <p><span className="text-muted-foreground">Equipe: </span>{service.propostaEquipe || "—"}</p>
+                <p><span className="text-muted-foreground">Escopo: </span>{service.propostaEscopo || "—"}</p>
+                <p><span className="text-muted-foreground">Valor: </span>{formatBRL(service.propostaValor)}</p>
+                <p><span className="text-muted-foreground">Forma de pagamento: </span>{service.propostaFormaPagamento || "—"}</p>
+                <p><span className="text-muted-foreground">Condições: </span>{service.propostaCondicoesPagamento || "—"}</p>
+                {service.propostaEnviadaEm && (
+                  <p>Enviada em {new Date(service.propostaEnviadaEm).toLocaleString("pt-BR")}</p>
+                )}
+                {service.propostaRespondidaEm && (
+                  <p>
+                    Respondida por {service.propostaRespondidaPor || "—"} em{" "}
+                    {new Date(service.propostaRespondidaEm).toLocaleString("pt-BR")}
+                  </p>
+                )}
+              </div>
+            )}
+
+            {(service?.propostaStatus === "aceita" || service?.propostaStatus === "assinada") && (
+              <div className="rounded-lg border border-emerald-600/25 bg-emerald-600/5 p-3 space-y-3" data-testid="content-contract-review">
+                <div>
+                  <h4 className="text-sm font-semibold">
+                    {service.propostaStatus === "assinada" ? "Contrato assinado" : "Contrato para assinatura"}
+                  </h4>
+                  <p className="text-xs text-muted-foreground" data-testid="text-contract-version">
+                    Versão {service.contratoVersao ?? "—"}
+                  </p>
+                </div>
+                <div className="grid gap-1 text-xs sm:grid-cols-2" data-testid="content-signature-metadata">
+                  <p>Assinado por: {service.contratoAssinadoPor || "—"}</p>
+                  <p>CPF: {service.contratoAssinadoCpf || "—"}</p>
+                  <p className="sm:col-span-2">
+                    Data e hora: {service.contratoAssinadoEm
+                      ? new Date(service.contratoAssinadoEm).toLocaleString("pt-BR")
+                      : "—"}
+                  </p>
+                </div>
+                <div>
+                  <Label htmlFor="stored-contract-content">Conteúdo exato do contrato assinado</Label>
+                  <pre
+                    id="stored-contract-content"
+                    data-testid="text-stored-contract-content"
+                    className="mt-2 max-h-72 overflow-y-auto whitespace-pre-wrap break-words rounded-md border bg-background p-3 font-sans text-xs leading-relaxed"
+                  >
+                    {service.contratoConteudo ?? "Conteúdo do contrato não disponível."}
+                  </pre>
+                </div>
+              </div>
+            )}
+
+            {!service ? (
+              <p className="text-xs text-muted-foreground" data-testid="text-proposal-save-required">
+                Salve o serviço antes de enviar a proposta. Salvar o serviço não envia a proposta nem atribui a equipe.
+              </p>
+            ) : proposalLocked ? (
+              <p className="text-xs text-muted-foreground" data-testid="text-proposal-locked">
+                Esta proposta já foi aceita ou assinada e não pode ser substituída.
+              </p>
+            ) : (
+              <Button
+                type="button"
+                className="w-full"
+                data-testid="button-send-proposal"
+                disabled={!proposalCanSend || sendProposalMutation.isPending}
+                onClick={() => sendProposalMutation.mutate()}
+              >
+                {sendProposalMutation.isPending ? "Enviando proposta..." : "Enviar proposta à equipe"}
+              </Button>
+            )}
+          </section>
+
           {service ? (
             <div className="space-y-3">
               <div className="grid md:grid-cols-2 gap-3">
-                <UploadSection service={service} target="contract" title="Contrato de prestação (assinatura)" icon={FileSignature} />
+                {!["enviada", "aceita", "assinada"].includes(service.propostaStatus ?? "") && (
+                  <UploadSection service={service} target="contract" title="Contrato de prestação (legado)" icon={FileSignature} />
+                )}
                 <UploadSection service={service} target="comprovante" title="Comprovante de pagamento" icon={Receipt} />
               </div>
-              <MembersPicker service={service} teamName={form.equipeExecucao} />
+              <MembersPicker service={service} teamName={service.equipeExecucao ?? ""} />
               <div className="grid md:grid-cols-2 gap-3">
                 <FileSection service={service} kind="contrato_escopo" title="Contrato e Escopo (links)" />
                 <FileSection

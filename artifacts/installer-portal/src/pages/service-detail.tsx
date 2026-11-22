@@ -1,5 +1,5 @@
 import { useParams, Link } from 'wouter';
-import { useInstallerService, useUpdateServiceStatus, useUploadServiceFile, useAcceptContract, type Service } from '@/hooks/use-installer-services';
+import { useInstallerService, useUpdateServiceStatus, useUploadServiceFile, useRespondToServiceProposal, useSignServiceContract, useAcceptContract, type Service } from '@/hooks/use-installer-services';
 import { useTeamMembers, useProposeServiceMembers } from '@/hooks/use-installer-team';
 import { InstallerLayout } from '@/components/installer-layout';
 import { useState, useEffect, useRef, useCallback } from 'react';
@@ -7,7 +7,7 @@ import { format, parseISO } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
 import { 
   MapPin, Wrench, CalendarClock, User, CheckCircle2, 
-  Activity, Clock, Camera, FileText, Send, Loader2, ArrowRight, Users, XCircle
+  Activity, Clock, Camera, FileText, Send, Loader2, ArrowRight, Users, XCircle, ShieldAlert
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
@@ -15,6 +15,7 @@ import { Badge } from '@/components/ui/badge';
 import { Textarea } from '@/components/ui/textarea';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Separator } from '@/components/ui/separator';
 import { useToast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
@@ -149,6 +150,302 @@ function ServiceTeamCard({ service }: { service: Service }) {
   );
 }
 
+function ProposalContractCard({ service }: { service: Service }) {
+  const respond = useRespondToServiceProposal();
+  const sign = useSignServiceContract();
+  const { toast } = useToast();
+  const [fullName, setFullName] = useState('');
+  const [cpf, setCpf] = useState('');
+  const [confirmed, setConfirmed] = useState(false);
+  const digitsCpf = cpf.replace(/\D/g, '').slice(0, 11);
+  const status = service.propostaStatus;
+  const hasProposal = Boolean(
+    (status && status !== 'rascunho') || service.propostaEscopo || service.propostaValor != null ||
+    service.propostaFormaPagamento || service.propostaCondicoesPagamento
+  );
+  const showOfferDetails = status === 'enviada' || status === 'aceita' || status === 'recusada' || status === 'assinada';
+
+  const formatCpf = (value: string | null | undefined) => {
+    const digits = (value ?? '').replace(/\D/g, '').slice(0, 11);
+    if (digits.length !== 11) return value || 'Não informado';
+    return digits.replace(/(\d{3})(\d{3})(\d{3})(\d{2})/, '$1.$2.$3-$4');
+  };
+  const maskCpfInput = (value: string) => {
+    const digits = value.replace(/\D/g, '').slice(0, 11);
+    if (digits.length > 9) return digits.replace(/^(\d{3})(\d{3})(\d{3})(\d{1,2}).*/, '$1.$2.$3-$4');
+    if (digits.length > 6) return digits.replace(/^(\d{3})(\d{3})(\d{1,3}).*/, '$1.$2.$3');
+    if (digits.length > 3) return digits.replace(/^(\d{3})(\d{1,3}).*/, '$1.$2');
+    return digits;
+  };
+  const statusConfig = {
+    enviada: { label: 'Aguardando decisão', className: 'bg-chart-3/10 text-chart-3 border-chart-3/30', icon: Clock },
+    aceita: { label: 'Proposta aceita', className: 'bg-energy-green/10 text-energy-green border-energy-green/30', icon: CheckCircle2 },
+    recusada: { label: 'Proposta recusada', className: 'bg-destructive/10 text-destructive border-destructive/30', icon: XCircle },
+    assinada: { label: 'Contrato assinado', className: 'bg-energy-green/10 text-energy-green border-energy-green/30', icon: CheckCircle2 },
+    rascunho: { label: 'Em preparação', className: 'bg-muted text-muted-foreground border-border', icon: FileText },
+  } as const;
+  const config = status ? statusConfig[status] : null;
+  const StatusIcon = config?.icon;
+  const contractText = service.contratoConteudo;
+  const formatMoney = (value: number) =>
+    value.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+  const formatSignatureDate = (dateString: string) => {
+    try {
+      return format(parseISO(dateString), "dd/MM/yyyy 'às' HH:mm", { locale: ptBR });
+    } catch {
+      return dateString;
+    }
+  };
+
+  if (!hasProposal) return null;
+
+  const handleDecision = (decision: 'aceitar' | 'recusar') => {
+    respond.mutate(
+      { id: service.id, decision },
+      {
+        onSuccess: () => toast({
+          title: decision === 'aceitar' ? 'Proposta aceita' : 'Proposta recusada',
+          description: decision === 'aceitar'
+            ? 'O contrato personalizado está disponível abaixo para assinatura.'
+            : 'Sua decisão foi registrada.',
+        }),
+        onError: (error: Error) => toast({
+          title: 'Não foi possível responder à proposta',
+          description: error.message,
+          variant: 'destructive',
+        }),
+      },
+    );
+  };
+
+  const handleSign = (event: React.FormEvent) => {
+    event.preventDefault();
+    sign.mutate(
+      { id: service.id, fullName: fullName.trim(), cpf: digitsCpf },
+      {
+        onSuccess: () => {
+          toast({ title: 'Contrato assinado', description: 'A assinatura foi registrada para este serviço.' });
+          setConfirmed(false);
+        },
+        onError: (error: Error) => toast({
+          title: 'Não foi possível assinar o contrato',
+          description: error.message,
+          variant: 'destructive',
+        }),
+      },
+    );
+  };
+
+  return (
+    <Card className="overflow-hidden border-primary/20 shadow-sm" data-testid="card-proposal-contract">
+      <CardHeader className="bg-primary/[0.035]">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <CardTitle className="flex items-center gap-2 text-lg">
+              <FileText className="h-5 w-5 text-primary" />
+              Proposta e contrato
+            </CardTitle>
+            <CardDescription className="mt-1">
+              Revise as condições enviadas para a equipe e acompanhe a formalização.
+            </CardDescription>
+          </div>
+          {config && StatusIcon && (
+            <Badge
+              className={cn('flex items-center gap-1.5 border shadow-none', config.className)}
+              data-testid="status-proposal"
+              aria-label={`Status da proposta: ${config.label}`}
+            >
+              <StatusIcon className="h-3.5 w-3.5" />
+              {config.label}
+            </Badge>
+          )}
+        </div>
+      </CardHeader>
+      <CardContent className="space-y-5 pt-5">
+        {showOfferDetails && <div className="grid gap-3 sm:grid-cols-2" data-testid="content-proposal-details">
+          {service.propostaValor != null && (
+            <div className="rounded-xl border border-border/70 bg-muted/25 p-4 sm:col-span-2">
+              <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Valor da proposta</p>
+              <p className="mt-1 text-2xl font-display font-bold text-foreground" data-testid="text-proposal-value">{formatMoney(service.propostaValor)}</p>
+            </div>
+          )}
+          {service.propostaFormaPagamento && (
+            <div className="rounded-lg bg-muted/30 p-3">
+              <p className="text-xs font-medium text-muted-foreground">Forma de pagamento</p>
+              <p className="mt-1 text-sm font-medium" data-testid="text-proposal-payment-method">{service.propostaFormaPagamento}</p>
+            </div>
+          )}
+          {service.propostaCondicoesPagamento && (
+            <div className="rounded-lg bg-muted/30 p-3">
+              <p className="text-xs font-medium text-muted-foreground">Condições de pagamento</p>
+              <p className="mt-1 text-sm leading-relaxed" data-testid="text-proposal-payment-terms">{service.propostaCondicoesPagamento}</p>
+            </div>
+          )}
+          {service.propostaEscopo && (
+            <div className="rounded-lg bg-muted/30 p-3 sm:col-span-2">
+              <p className="text-xs font-medium text-muted-foreground">Escopo proposto</p>
+              <p className="mt-1 whitespace-pre-wrap text-sm leading-relaxed" data-testid="text-proposal-scope">{service.propostaEscopo}</p>
+            </div>
+          )}
+        </div>}
+
+        {status === 'enviada' && (
+          <div className="space-y-3 border-t border-border/60 pt-4">
+            <p className="text-sm text-muted-foreground" data-testid="text-proposal-pending">
+              A proposta foi enviada. Aceite para seguir à assinatura do contrato ou recuse para registrar a decisão da equipe.
+            </p>
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <Button
+                data-testid="button-accept-proposal"
+                className="flex-1"
+                disabled={respond.isPending}
+                onClick={() => handleDecision('aceitar')}
+              >
+                {respond.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}
+                Aceitar proposta
+              </Button>
+              <Button
+                data-testid="button-decline-proposal"
+                className="flex-1"
+                variant="outline"
+                disabled={respond.isPending}
+                onClick={() => handleDecision('recusar')}
+              >
+                <XCircle className="h-4 w-4" />
+                Recusar proposta
+              </Button>
+            </div>
+          </div>
+        )}
+        {status === 'recusada' && (
+          <p className="rounded-lg bg-destructive/5 px-4 py-3 text-sm text-muted-foreground" data-testid="text-proposal-declined">
+            Esta proposta foi recusada. Não há assinatura disponível para este envio.
+          </p>
+        )}
+
+        {(status === 'aceita' || status === 'assinada') && (
+          <section className="space-y-4 border-t border-border/60 pt-5" aria-labelledby="contract-heading">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <h3 id="contract-heading" className="font-display text-base font-semibold">Contrato personalizado</h3>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  {service.contratoVersao != null ? `Versão ${service.contratoVersao}` : 'Texto salvo para esta proposta'}
+                </p>
+              </div>
+              {status === 'assinada' && (
+                <Badge className="border border-energy-green/30 bg-energy-green/10 text-energy-green shadow-none" data-testid="status-contract-signed">
+                  Assinado
+                </Badge>
+              )}
+            </div>
+            <div
+              className="max-h-[28rem] overflow-y-auto rounded-xl border border-border/70 bg-background px-4 py-4 text-sm leading-7 text-foreground"
+              data-testid="content-contract-snapshot"
+              aria-label="Texto exato do contrato personalizado"
+            >
+              {contractText ? (
+                <div className="whitespace-pre-wrap">{contractText}</div>
+              ) : (
+                <p className="text-muted-foreground" data-testid="text-contract-unavailable">
+                  O texto do contrato ainda não está disponível. Atualize a página ou entre em contato com o suporte antes de assinar.
+                </p>
+              )}
+            </div>
+            <div className="flex gap-3 rounded-lg border border-amber-500/25 bg-amber-500/8 p-3 text-sm text-foreground">
+              <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
+              <p data-testid="notice-contract-legal-review">
+                Este é um rascunho operacional inicial e requer revisão jurídica. Sua disponibilização não representa uma afirmação de suficiência legal.
+              </p>
+            </div>
+
+            {status === 'assinada' ? (
+              <div className="grid gap-3 rounded-xl bg-energy-green/5 p-4 sm:grid-cols-2" data-testid="content-contract-signature">
+                <div>
+                  <p className="text-xs font-medium text-muted-foreground">Responsável pela assinatura</p>
+                  <p className="mt-1 text-sm font-semibold" data-testid="text-signature-name">{service.contratoAssinadoPor || 'Não informado'}</p>
+                </div>
+                <div>
+                  <p className="text-xs font-medium text-muted-foreground">CPF</p>
+                  <p className="mt-1 text-sm font-semibold" data-testid="text-signature-cpf">{formatCpf(service.contratoAssinadoCpf)}</p>
+                </div>
+                <div>
+                  <p className="text-xs font-medium text-muted-foreground">Data e hora</p>
+                  <p className="mt-1 text-sm font-semibold" data-testid="text-signature-timestamp">
+                    {service.contratoAssinadoEm ? formatSignatureDate(service.contratoAssinadoEm) : 'Não informada'}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-xs font-medium text-muted-foreground">Versão assinada</p>
+                  <p className="mt-1 text-sm font-semibold" data-testid="text-signature-version">
+                    {service.contratoVersao ?? 'Não informada'}
+                  </p>
+                </div>
+              </div>
+            ) : (
+              <form className="space-y-4 rounded-xl border border-border/70 bg-muted/15 p-4" onSubmit={handleSign} data-testid="form-contract-sign">
+                <div>
+                  <h4 className="font-semibold">Assinatura do responsável</h4>
+                  <p className="mt-1 text-sm text-muted-foreground">Confira o documento e informe os dados de quem representa a equipe.</p>
+                </div>
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div className="space-y-2">
+                    <Label htmlFor="contractSignerName">Nome completo do responsável</Label>
+                    <Input
+                      id="contractSignerName"
+                      data-testid="input-contract-signer-name"
+                      autoComplete="name"
+                      value={fullName}
+                      onChange={(event) => setFullName(event.target.value)}
+                      required
+                      maxLength={160}
+                    />
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="contractSignerCpf">CPF do responsável</Label>
+                    <Input
+                      id="contractSignerCpf"
+                      data-testid="input-contract-signer-cpf"
+                      inputMode="numeric"
+                      autoComplete="off"
+                      placeholder="000.000.000-00"
+                      value={cpf}
+                      onChange={(event) => setCpf(maskCpfInput(event.target.value))}
+                      required
+                      aria-describedby="contract-cpf-help"
+                    />
+                    <p id="contract-cpf-help" className="text-xs text-muted-foreground">Digite os 11 números do CPF.</p>
+                  </div>
+                </div>
+                <div className="flex items-start gap-3">
+                  <Checkbox
+                    id="contractConfirm"
+                    data-testid="checkbox-contract-confirm"
+                    checked={confirmed}
+                    onCheckedChange={(checked) => setConfirmed(checked === true)}
+                    aria-label="Confirmo que li o contrato e autorizo o registro da assinatura"
+                  />
+                  <Label htmlFor="contractConfirm" className="cursor-pointer text-sm font-normal leading-relaxed">
+                    Confirmo que revisei o texto acima e autorizo o registro da assinatura em nome da equipe.
+                  </Label>
+                </div>
+                <Button
+                  type="submit"
+                  data-testid="button-sign-contract"
+                  disabled={!contractText || !fullName.trim() || digitsCpf.length !== 11 || !confirmed || sign.isPending}
+                  className="w-full sm:w-auto"
+                >
+                  {sign.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}
+                  Assinar contrato
+                </Button>
+              </form>
+            )}
+          </section>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
 export default function ServiceDetail() {
   const params = useParams();
   const id = params.id as string;
@@ -193,6 +490,7 @@ export default function ServiceDetail() {
   const statusConfig = getStatusConfig(service.status);
   const StatusIcon = statusConfig.icon;
   const checklistMissing = serviceChecklistMissingItems(service);
+  const hasConfirmedAssignment = Boolean(service.equipeExecucao);
 
   const handleUpdateStatus = () => {
     if (!statusConfig.next) return;
@@ -270,7 +568,7 @@ export default function ServiceDetail() {
                 </h2>
               </div>
               
-              {statusConfig.next && (
+              {statusConfig.next && hasConfirmedAssignment && (
                 <Button 
                   size="lg"
                   className={cn(
@@ -291,7 +589,7 @@ export default function ServiceDetail() {
                 </Button>
               )}
             </div>
-            {statusConfig.next === 'Concluído' && checklistMissing.length > 0 && (
+            {statusConfig.next === 'Concluído' && hasConfirmedAssignment && checklistMissing.length > 0 && (
               <p className="px-6 py-3 text-sm text-amber-700 dark:text-amber-300 bg-amber-500/10">
                 Para finalizar, conclua os {checklistMissing.length} itens/evidências pendentes no checklist abaixo.
               </p>
@@ -348,21 +646,18 @@ export default function ServiceDetail() {
             </CardContent>
           </Card>
 
-          {/* Contract + Financial Section */}
-          {(service.contratoUrl || service.valorFechado != null) && (
-            <Card className="border-border/60 shadow-sm">
+          {service.propostaStatus === 'rascunho' && (service.contratoUrl || service.valorFechado != null) && (
+            <Card className="border-border/60 shadow-sm" data-testid="card-legacy-contract">
               <CardHeader>
                 <CardTitle className="flex items-center gap-2 text-lg">
-                  <FileText className="w-5 h-5 text-primary" />
-                  Contrato e Pagamento
+                  <FileText className="h-5 w-5 text-primary" />
+                  Contrato e pagamento
                 </CardTitle>
-                <CardDescription>
-                  Valor acordado e contrato de prestação de serviço.
-                </CardDescription>
+                <CardDescription>Informações do serviço existente.</CardDescription>
               </CardHeader>
               <CardContent className="space-y-4">
                 {service.valorFechado != null && (
-                  <div className="flex items-center justify-between bg-muted/30 rounded-xl px-4 py-3">
+                  <div className="flex items-center justify-between rounded-xl bg-muted/30 px-4 py-3">
                     <span className="text-sm text-muted-foreground">Valor acordado</span>
                     <span className="font-semibold text-foreground">
                       {service.valorFechado.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}
@@ -377,26 +672,30 @@ export default function ServiceDetail() {
                 )}
                 {service.contratoUrl && (
                   <div className="space-y-3">
-                    <a href={service.contratoUrl} target="_blank" rel="noreferrer"
-                      className="inline-flex items-center gap-2 text-primary hover:underline text-sm">
-                      <FileText className="w-4 h-4" /> Ver contrato
+                    <a href={service.contratoUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 text-sm text-primary hover:underline">
+                      <FileText className="h-4 w-4" /> Ver contrato
                     </a>
                     {service.contratoStatus === 'aceito' ? (
-                      <div className="flex items-center gap-2 text-energy-green text-sm bg-energy-green/10 rounded-xl px-4 py-3">
-                        <CheckCircle2 className="w-4 h-4" />
+                      <div className="flex items-center gap-2 rounded-xl bg-energy-green/10 px-4 py-3 text-sm text-energy-green">
+                        <CheckCircle2 className="h-4 w-4" />
                         Contrato aceito
-                        {service.contratoAceitoEm ? ` em ${format(parseISO(service.contratoAceitoEm), "dd/MM/yyyy", { locale: ptBR })}` : ''}
+                        {service.contratoAceitoEm
+                          ? ` em ${format(parseISO(service.contratoAceitoEm), 'dd/MM/yyyy', { locale: ptBR })}`
+                          : ''}
                       </div>
                     ) : (
                       <Button
                         className="w-full"
+                        data-testid="button-accept-legacy-contract"
                         disabled={acceptContract.isPending}
                         onClick={() => acceptContract.mutate(service.id, {
-                          onSuccess: () => toast({ title: 'Contrato aceito', description: 'Obrigado! O aceite foi registrado.' }),
-                          onError: (e: Error) => toast({ title: 'Erro', description: e.message, variant: 'destructive' }),
+                          onSuccess: () => toast({ title: 'Contrato aceito', description: 'O aceite foi registrado.' }),
+                          onError: (error: Error) => toast({ title: 'Erro', description: error.message, variant: 'destructive' }),
                         })}
                       >
-                        {acceptContract.isPending ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <CheckCircle2 className="w-4 h-4 mr-2" />}
+                        {acceptContract.isPending
+                          ? <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                          : <CheckCircle2 className="mr-2 h-4 w-4" />}
                         Aceitar contrato
                       </Button>
                     )}
@@ -406,13 +705,24 @@ export default function ServiceDetail() {
             </Card>
           )}
 
-          {/* Team escalation */}
-          <ServiceTeamCard service={service} />
+          <ProposalContractCard service={service} />
 
-          <ServiceChecklist service={service} />
+          {!hasConfirmedAssignment && service.propostaStatus !== 'rascunho' && service.propostaStatus !== 'assinada' && (
+            <p className="rounded-lg border border-primary/20 bg-primary/5 px-4 py-3 text-sm text-muted-foreground" data-testid="text-assignment-pending">
+              As ferramentas de execução serão liberadas quando o contrato for assinado e a atribuição da equipe for confirmada.
+            </p>
+          )}
+
+          {hasConfirmedAssignment && (
+            <>
+              {/* Team escalation */}
+              <ServiceTeamCard service={service} />
+              <ServiceChecklist service={service} />
+            </>
+          )}
 
           {/* Notes Section */}
-          <Card className="border-border/60 shadow-sm">
+          {hasConfirmedAssignment && <Card className="border-border/60 shadow-sm">
             <CardHeader>
               <CardTitle className="flex items-center gap-2 text-lg">
                 <FileText className="w-5 h-5 text-primary" />
@@ -443,12 +753,12 @@ export default function ServiceDetail() {
                 )}
               </div>
             </CardContent>
-          </Card>
+          </Card>}
         </div>
 
         {/* Sidebar Column */}
         <div className="space-y-6">
-          <Card className="border-border/60 shadow-sm flex flex-col h-full">
+          {hasConfirmedAssignment && <Card className="border-border/60 shadow-sm flex flex-col h-full">
             <CardHeader className="pb-4">
               <div className="flex items-center justify-between">
                 <CardTitle className="flex items-center gap-2 text-lg">
@@ -505,7 +815,7 @@ export default function ServiceDetail() {
                 )}
               </div>
 
-              {service.status !== 'Concluído' && (
+              {service.status !== 'Concluído' && hasConfirmedAssignment && (
                 <Dialog open={isPhotoDialogOpen} onOpenChange={setIsPhotoDialogOpen}>
                   <DialogTrigger asChild>
                     <Button className="w-full mt-auto" variant="outline">
@@ -551,7 +861,7 @@ export default function ServiceDetail() {
                 </Dialog>
               )}
             </CardContent>
-          </Card>
+          </Card>}
         </div>
         
       </div>

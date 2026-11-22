@@ -10,11 +10,12 @@ import {
   insertServiceFileSchema,
   type ServiceFile,
 } from "@workspace/db/schema";
-import { eq, and, desc, inArray, type SQL } from "drizzle-orm";
+import { eq, and, desc, inArray, sql, type SQL } from "drizzle-orm";
 import { z } from "zod/v4";
 import multer from "multer";
 import { ObjectStorageService } from "../../lib/objectStorage";
 import { serviceChecklistKey } from "../../lib/service-checklists";
+import { sendServiceProposalSchema } from "../../lib/service-proposal";
 
 const router: IRouter = Router();
 const objectStorage = new ObjectStorageService();
@@ -31,7 +32,27 @@ const uploadSingle: RequestHandler = (req, res, next) => {
   });
 };
 
-const updateServiceSchema = insertServiceSchema.partial();
+const workflowOwnedFields = {
+  propostaEquipe: true,
+  propostaEquipeContaId: true,
+  propostaStatus: true,
+  propostaEscopo: true,
+  propostaValor: true,
+  propostaFormaPagamento: true,
+  propostaCondicoesPagamento: true,
+  propostaEnviadaEm: true,
+  propostaRespondidaEm: true,
+  propostaRespondidaPor: true,
+  contratoTermos: true,
+  contratoConteudo: true,
+  contratoVersao: true,
+  contratoAssinadoEm: true,
+  contratoAssinadoPor: true,
+  contratoAssinadoCpf: true,
+  contratoAssinadoContaId: true,
+} as const;
+const createServiceSchema = insertServiceSchema.omit(workflowOwnedFields);
+const updateServiceSchema = insertServiceSchema.partial().omit(workflowOwnedFields);
 
 // Load the installer team members assigned to a service (joined with member details).
 async function loadServiceMembers(serviceId: number) {
@@ -98,9 +119,86 @@ router.get("/services", async (req, res) => {
   }
 });
 
+router.post("/services/:id/proposal/send", async (req, res) => {
+  try {
+    const id = Number.parseInt(String(req.params.id), 10);
+    const parsed = sendServiceProposalSchema.safeParse(req.body);
+    if (!Number.isInteger(id) || !parsed.success) {
+      res.status(400).json({
+        message: "Informe a equipe, escopo, valor, forma e condições de pagamento e termos do contrato.",
+        errors: parsed.success ? undefined : parsed.error.issues,
+      });
+      return;
+    }
+    const [team] = await db
+      .select({ id: installerAccountsTable.id })
+      .from(installerAccountsTable)
+      .where(eq(installerAccountsTable.teamName, parsed.data.teamName))
+      .limit(1);
+    if (!team) {
+      res.status(400).json({ message: "Selecione uma equipe cadastrada." });
+      return;
+    }
+
+    const now = new Date();
+    const updated = await db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT id FROM services WHERE id = ${id} FOR UPDATE`);
+      const [service] = await tx
+        .select({ id: servicesTable.id, propostaStatus: servicesTable.propostaStatus })
+        .from(servicesTable)
+        .where(eq(servicesTable.id, id))
+        .limit(1);
+      if (!service) throw new Error("SERVICE_NOT_FOUND");
+      if (["aceita", "assinada"].includes(service.propostaStatus)) {
+        throw new Error("PROPOSAL_ALREADY_ACCEPTED");
+      }
+      const [result] = await tx
+        .update(servicesTable)
+        .set({
+          propostaEquipe: parsed.data.teamName,
+          propostaEquipeContaId: team.id,
+          propostaStatus: "enviada",
+          propostaEscopo: parsed.data.scope,
+          propostaValor: parsed.data.agreedValue,
+          propostaFormaPagamento: parsed.data.paymentMethod,
+          propostaCondicoesPagamento: parsed.data.paymentConditions,
+          propostaEnviadaEm: now,
+          propostaRespondidaEm: null,
+          propostaRespondidaPor: null,
+          contratoTermos: parsed.data.contractTerms,
+          contratoConteudo: null,
+          contratoStatus: "pendente",
+          contratoAssinadoEm: null,
+          contratoAssinadoPor: null,
+          contratoAssinadoCpf: null,
+          contratoAssinadoContaId: null,
+          contratoAceitoEm: null,
+          contratoAceitoPor: null,
+          equipeExecucao: null,
+          updatedAt: now,
+        })
+        .where(eq(servicesTable.id, id))
+        .returning();
+      return result;
+    });
+    res.json({ ...updated, files: await db.select().from(serviceFilesTable).where(eq(serviceFilesTable.serviceId, id)) });
+  } catch (err) {
+    if (err instanceof Error && err.message === "SERVICE_NOT_FOUND") {
+      res.status(404).json({ message: "Serviço não encontrado" });
+      return;
+    }
+    if (err instanceof Error && err.message === "PROPOSAL_ALREADY_ACCEPTED") {
+      res.status(409).json({ message: "A proposta já foi aceita e não pode ser substituída." });
+      return;
+    }
+    req.log.error({ err }, "Failed to send service proposal");
+    res.status(500).json({ message: "Internal server error" });
+  }
+});
+
 router.post("/services", async (req, res) => {
   try {
-    const parsed = insertServiceSchema.safeParse(req.body);
+    const parsed = createServiceSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ message: "Dados inválidos", errors: parsed.error.issues });
       return;
@@ -139,6 +237,47 @@ router.patch("/services/:id", async (req, res) => {
     if (!parsed.success) {
       res.status(400).json({ message: "Dados inválidos", errors: parsed.error.issues });
       return;
+    }
+    if (
+      parsed.data.equipeExecucao !== undefined ||
+      parsed.data.name !== undefined ||
+      parsed.data.tipoServico !== undefined ||
+      parsed.data.endereco !== undefined
+    ) {
+      const [existing] = await db
+        .select({
+          propostaStatus: servicesTable.propostaStatus,
+          equipeExecucao: servicesTable.equipeExecucao,
+          name: servicesTable.name,
+          tipoServico: servicesTable.tipoServico,
+          endereco: servicesTable.endereco,
+        })
+        .from(servicesTable)
+        .where(eq(servicesTable.id, id))
+        .limit(1);
+      if (!existing) {
+        res.status(404).json({ message: "Serviço não encontrado" });
+        return;
+      }
+      if (
+        ["enviada", "aceita"].includes(existing.propostaStatus) &&
+        ((parsed.data.name !== undefined && parsed.data.name !== existing.name) ||
+          (parsed.data.tipoServico !== undefined && parsed.data.tipoServico !== existing.tipoServico) ||
+          (parsed.data.endereco !== undefined && parsed.data.endereco !== existing.endereco))
+      ) {
+        res.status(409).json({
+          message: "Nome, tipo e endereço ficam bloqueados enquanto a equipe analisa ou assina o contrato.",
+        });
+        return;
+      }
+      if (
+        parsed.data.equipeExecucao &&
+        ["enviada", "aceita"].includes(existing.propostaStatus) &&
+        parsed.data.equipeExecucao !== existing.equipeExecucao
+      ) {
+        res.status(409).json({ message: "A equipe só será atribuída após a assinatura do contrato." });
+        return;
+      }
     }
     const [service] = await db
       .update(servicesTable)
@@ -250,10 +389,14 @@ router.put("/services/:id/members", async (req, res) => {
         res.status(400).json({ message: "Defina a equipe de execução do serviço antes de atribuir membros" });
         return;
       }
+      const accountCondition =
+        service.propostaStatus === "assinada" && service.propostaEquipeContaId
+          ? eq(installerAccountsTable.id, service.propostaEquipeContaId)
+          : eq(installerAccountsTable.teamName, service.equipeExecucao);
       const [account] = await db
         .select({ id: installerAccountsTable.id })
         .from(installerAccountsTable)
-        .where(eq(installerAccountsTable.teamName, service.equipeExecucao))
+        .where(accountCondition)
         .limit(1);
       if (!account) {
         res.status(400).json({ message: "Equipe de execução não corresponde a nenhuma equipe cadastrada" });
