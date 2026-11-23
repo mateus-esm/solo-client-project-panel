@@ -117,33 +117,42 @@ function ClientIntakePanel({
   project,
   documents,
   clientIntake,
+  invitationAttempts,
+  retryableRecipients,
   invalidateKey,
 }: {
   project: InternalProject;
   documents: ProjectDocument[];
   clientIntake: ProjectDetail["clientIntake"];
+  invitationAttempts: NonNullable<ProjectDetail["clientIntakeInvitationAttempts"]>;
+  retryableRecipients: string[];
   invalidateKey: unknown[];
 }) {
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const [whatsappAberto, setWhatsappAberto] = useState(false);
   const invite = useMutation({
-    mutationFn: () =>
-      api.post<{ sent: string[]; failed?: string[] }>(
+    mutationFn: (retryFailed: boolean) =>
+      api.post<{ sent: string[]; failed?: string[]; retried?: number }>(
         "/internal/projects/" + project.id + "/client-intake/invite",
-        { channel: "email" },
+        { channel: "email", ...(retryFailed ? { retryFailed: true } : {}) },
       ),
-    onSuccess: (result) => {
+    onSuccess: (result, retryFailed) => {
       queryClient.invalidateQueries({ queryKey: invalidateKey });
       const falhas = result.failed ?? [];
+      if (retryFailed && result.retried === 0) {
+        toast({ title: "Nenhuma falha para reenviar" });
+        return;
+      }
       const titulo = falhas.length
         ? result.sent.length ? "Convite enviado parcialmente" : "Convite não enviado"
-        : "Convite enviado";
+        : retryFailed ? "Falhas reenviadas" : "Convite enviado";
       toast({
         title: titulo,
         description: [
           result.sent.length ? `Enviado: ${result.sent.join(", ")}` : "",
           falhas.length ? `Falhou: ${falhas.join(", ")}` : "",
+          retryFailed && result.retried != null ? `Destinatários tentados: ${result.retried}` : "",
         ].filter(Boolean).join(" · ") || "Nenhum destinatário recebeu o convite.",
         variant: falhas.length && !result.sent.length ? "destructive" : "default",
       });
@@ -238,9 +247,23 @@ function ClientIntakePanel({
 
       <div className="flex flex-wrap items-center gap-2 mt-5 pt-4 border-t border-white/5">
         <span className="text-xs text-muted-foreground mr-1">Enviar formulário:</span>
-        <Button variant="outline" size="sm" disabled={invite.isPending} onClick={() => invite.mutate()}>
+        <Button variant="outline" size="sm" disabled={invite.isPending} onClick={() => invite.mutate(false)}>
           {invite.isPending ? <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" /> : <Mail className="w-3.5 h-3.5 mr-1.5" />} E-mail
         </Button>
+        {retryableRecipients.length > 0 && (
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={invite.isPending}
+            data-testid="button-retry-client-intake-failures"
+            onClick={() => invite.mutate(true)}
+          >
+            {invite.isPending
+              ? <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />
+              : <Mail className="w-3.5 h-3.5 mr-1.5" />}
+            Reenviar falhas ({retryableRecipients.length})
+          </Button>
+        )}
         <Button
           variant="outline"
           size="sm"
@@ -261,6 +284,35 @@ function ClientIntakePanel({
             clientIntakeMode
             invalidateKeys={[invalidateKey]}
           />
+        </div>
+      )}
+
+      {invitationAttempts.length > 0 && (
+        <div className="mt-5 pt-4 border-t border-white/5" data-testid="client-intake-email-history">
+          <p className="text-xs uppercase tracking-wider text-muted-foreground mb-3">
+            Histórico de e-mails do formulário
+          </p>
+          <div className="space-y-2">
+            {invitationAttempts.map((attempt) => {
+              const status = attempt.status === "sent"
+                ? { label: "Enviado", className: "text-emerald-400" }
+                : attempt.status === "failed"
+                  ? { label: "Falhou", className: "text-red-400" }
+                  : { label: "Em andamento", className: "text-amber-400" };
+              return (
+                <div key={attempt.id} className="rounded-xl bg-background/50 px-3 py-2.5">
+                  <div className="flex flex-wrap justify-between gap-x-4 gap-y-1 text-xs">
+                    <span className="text-foreground break-all">{attempt.recipient}</span>
+                    <span className={status.className}>{status.label}</span>
+                  </div>
+                  <p className="text-[11px] text-muted-foreground mt-1">
+                    {new Date(attempt.createdAt).toLocaleString("pt-BR")}
+                    {attempt.error ? ` · ${attempt.error}` : ""}
+                  </p>
+                </div>
+              );
+            })}
+          </div>
         </div>
       )}
     </div>
@@ -317,7 +369,16 @@ export default function ProjetoDetalhePage() {
     );
   }
 
-  const { project, checklist, services, supply, documents = [], clientIntake } = data;
+  const {
+    project,
+    checklist,
+    services,
+    supply,
+    documents = [],
+    clientIntake,
+    clientIntakeInvitationAttempts = [],
+    clientIntakeRetryableRecipients = [],
+  } = data;
   const activeStage = checklistStage ?? project.stage;
   const subStages = subStagesFor(project.stage);
   const badge = supplyBadge(supply);
@@ -463,6 +524,8 @@ export default function ProjetoDetalhePage() {
         project={project}
         documents={documents}
         clientIntake={clientIntake}
+        invitationAttempts={clientIntakeInvitationAttempts}
+        retryableRecipients={clientIntakeRetryableRecipients}
         invalidateKey={queryKey}
       />
 

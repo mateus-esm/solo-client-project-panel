@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildClientIntakeInviteText, getClientIntakeUrl } from "../messaging";
 import {
+  getRetryableClientIntakeRecipients,
   isAllowedClientIntakeDestination,
   sendClientIntakeInvitationEmails,
 } from "../client-intake-invitation";
@@ -71,6 +72,10 @@ describe("client intake invitations", () => {
       ).resolves.toEqual({
         sent: "email (1/2)",
         failed: ["email acesso@example.com: mailbox unavailable"],
+        deliveries: [
+          { recipient: "cliente@example.com", ok: true },
+          { recipient: "acesso@example.com", ok: false, error: "mailbox unavailable" },
+        ],
       });
       expect(send).toHaveBeenCalledTimes(2);
     });
@@ -80,8 +85,21 @@ describe("client intake invitations", () => {
 
       await expect(sendClientIntakeInvitationEmails([], send)).resolves.toEqual({
         failed: ["email: nenhum destinatário cadastrado"],
+        deliveries: [],
       });
       expect(send).not.toHaveBeenCalled();
+    });
+
+    it("retries only authorized recipients whose latest attempt failed", () => {
+      expect(getRetryableClientIntakeRecipients(
+        ["cliente@example.com", "acesso@example.com"],
+        [
+          { id: 5, recipient: "cliente@example.com", status: "sent" },
+          { id: 4, recipient: "acesso@example.com", status: "failed" },
+          { id: 3, recipient: "removido@example.com", status: "failed" },
+          { id: 2, recipient: "cliente@example.com", status: "failed" },
+        ],
+      )).toEqual(["acesso@example.com"]);
     });
   });
 });

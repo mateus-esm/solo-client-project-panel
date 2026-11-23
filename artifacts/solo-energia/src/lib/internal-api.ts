@@ -219,6 +219,16 @@ export interface ClientIntakeSubmission {
   updatedAt: string;
 }
 
+export interface ClientIntakeInvitationAttempt {
+  id: number;
+  projectId: number;
+  recipient: string;
+  status: "pending" | "sent" | "failed";
+  error: string | null;
+  createdAt: string;
+  completedAt: string | null;
+}
+
 export interface ProjectDocument {
   id: number;
   projectId: number;
@@ -585,6 +595,8 @@ export interface ProjectDetail {
   acoesCumpridas?: ChecklistAcao[];
   documents?: ProjectDocument[];
   clientIntake?: ClientIntakeSubmission | null;
+  clientIntakeInvitationAttempts?: ClientIntakeInvitationAttempt[];
+  clientIntakeRetryableRecipients?: string[];
 }
 
 // --- Fetch helper ---

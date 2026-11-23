@@ -19,6 +19,7 @@ import {
   clientsTable,
   documentsTable,
   clientIntakeSubmissionsTable,
+  clientIntakeInvitationAttemptsTable,
   projectAccessEmailsTable,
   paymentsTable,
   whatsappSendsTable,
@@ -40,7 +41,10 @@ import {
   sendMessageEmail,
 } from "../../lib/messaging";
 import { ensureClientIntakeDocuments } from "../../lib/client-intake";
-import { sendClientIntakeInvitationEmails } from "../../lib/client-intake-invitation";
+import {
+  getRetryableClientIntakeRecipients,
+  sendClientIntakeInvitationEmails,
+} from "../../lib/client-intake-invitation";
 import {
   getHomologacaoReminderSettings,
   retryFailedHomologacaoDetailsReminder,
@@ -236,7 +240,7 @@ router.get("/projects/:id", async (req, res) => {
       return;
     }
     const documents = await ensureClientIntakeDocuments(id);
-    const [checklist, services, intakeRows] = await Promise.all([
+    const [checklist, services, intakeRows, invitationAttempts, additionalAccess] = await Promise.all([
       db
         .select()
         .from(projectChecklistItemsTable)
@@ -252,6 +256,15 @@ router.get("/projects/:id", async (req, res) => {
         .from(clientIntakeSubmissionsTable)
         .where(eq(clientIntakeSubmissionsTable.projectId, id))
         .limit(1),
+      db
+        .select()
+        .from(clientIntakeInvitationAttemptsTable)
+        .where(eq(clientIntakeInvitationAttemptsTable.projectId, id))
+        .orderBy(desc(clientIntakeInvitationAttemptsTable.createdAt), desc(clientIntakeInvitationAttemptsTable.id)),
+      db
+        .select({ email: projectAccessEmailsTable.email })
+        .from(projectAccessEmailsTable)
+        .where(eq(projectAccessEmailsTable.projectId, id)),
     ]);
     const supplies = await supplySummaries([id]);
     const acoesCumpridas = await resolveAcoes(id);
@@ -261,6 +274,13 @@ router.get("/projects/:id", async (req, res) => {
       services,
       documents,
       clientIntake: intakeRows[0] ?? null,
+      clientIntakeInvitationAttempts: invitationAttempts,
+      clientIntakeRetryableRecipients: getRetryableClientIntakeRecipients(
+        [...new Set([project.clientEmail, ...additionalAccess.map((row) => row.email)]
+          .map((email) => email.trim())
+          .filter(Boolean))],
+        invitationAttempts,
+      ),
       supply: supplies.get(id) ?? EMPTY_SUPPLY,
       acoesCumpridas,
     });
@@ -296,8 +316,13 @@ router.post("/projects/:id/client-intake/invite", async (req, res) => {
   try {
     const projectId = parseInt(req.params.id, 10);
     const channel = req.body?.channel as string | undefined;
+    const retryFailed = req.body?.retryFailed === true;
     if (!["whatsapp", "email", "both"].includes(channel ?? "")) {
       res.status(400).json({ message: "channel deve ser whatsapp, email ou both" });
+      return;
+    }
+    if (retryFailed && channel !== "email") {
+      res.status(400).json({ message: "A repetição de falhas aceita somente o canal email" });
       return;
     }
 
@@ -314,13 +339,16 @@ router.post("/projects/:id/client-intake/invite", async (req, res) => {
     const customMessage = typeof req.body?.customMessage === "string" ? req.body.customMessage.trim() : "";
     const sent: string[] = [];
     const failed: string[] = [];
+    let retriedCount = 0;
 
-    await db.insert(notificationsTable).values({
-      projectId,
-      title,
-      message: customMessage || body,
-      read: false,
-    });
+    if (!retryFailed) {
+      await db.insert(notificationsTable).values({
+        projectId,
+        title,
+        message: customMessage || body,
+        read: false,
+      });
+    }
 
     if (channel === "whatsapp" || channel === "both") {
       if (!project.clientPhone) {
@@ -340,19 +368,72 @@ router.post("/projects/:id/client-intake/invite", async (req, res) => {
         .select({ email: projectAccessEmailsTable.email })
         .from(projectAccessEmailsTable)
         .where(eq(projectAccessEmailsTable.projectId, projectId));
-      const recipients = [
+      const authorizedRecipients = [
         ...new Set([project.clientEmail, ...additionalAccess.map((row) => row.email)]
           .map((email) => email.trim())
           .filter(Boolean)),
       ];
-      const emailResult = await sendClientIntakeInvitationEmails(recipients, (email) =>
-        sendMessageEmail(email, project.clientName, title, customMessage || body),
+      const attempts = retryFailed
+        ? await db
+          .select({
+            id: clientIntakeInvitationAttemptsTable.id,
+            recipient: clientIntakeInvitationAttemptsTable.recipient,
+            status: clientIntakeInvitationAttemptsTable.status,
+          })
+          .from(clientIntakeInvitationAttemptsTable)
+          .where(eq(clientIntakeInvitationAttemptsTable.projectId, projectId))
+          .orderBy(desc(clientIntakeInvitationAttemptsTable.createdAt), desc(clientIntakeInvitationAttemptsTable.id))
+        : [];
+      const recipients = retryFailed
+        ? getRetryableClientIntakeRecipients(authorizedRecipients, attempts)
+        : authorizedRecipients;
+      if (retryFailed) retriedCount = recipients.length;
+
+      if (recipients.length === 0 && retryFailed) {
+        res.json({ ok: true, sent, failed, url: intakeUrl, retried: 0 });
+        return;
+      }
+
+      const pendingAttempts = recipients.length
+        ? await db
+          .insert(clientIntakeInvitationAttemptsTable)
+          .values(recipients.map((recipient) => ({
+            projectId,
+            recipient,
+            status: "pending",
+          })))
+          .returning()
+        : [];
+      const attemptByRecipient = new Map(
+        pendingAttempts.map((attempt) => [attempt.recipient, attempt]),
       );
+      const emailBody = retryFailed ? body : customMessage || body;
+      const emailResult = await sendClientIntakeInvitationEmails(recipients, (email) =>
+        sendMessageEmail(email, project.clientName, title, emailBody),
+      );
+      await Promise.all(emailResult.deliveries.map((delivery) => {
+        const attempt = attemptByRecipient.get(delivery.recipient);
+        if (!attempt) throw new Error(`Missing intake invitation attempt for ${delivery.recipient}`);
+        return db
+          .update(clientIntakeInvitationAttemptsTable)
+          .set({
+            status: delivery.ok ? "sent" : "failed",
+            error: delivery.error ?? null,
+            completedAt: new Date(),
+          })
+          .where(eq(clientIntakeInvitationAttemptsTable.id, attempt.id));
+      }));
       if (emailResult.sent) sent.push(emailResult.sent);
       failed.push(...emailResult.failed);
     }
 
-    res.json({ ok: true, sent, failed: failed.length ? failed : undefined, url: intakeUrl });
+    res.json({
+      ok: true,
+      sent,
+      failed: failed.length ? failed : undefined,
+      url: intakeUrl,
+      ...(retryFailed ? { retried: retriedCount } : {}),
+    });
   } catch (err) {
     req.log.error({ err }, "Failed to send client intake invite");
     res.status(500).json({ message: "Não foi possível enviar o convite" });
