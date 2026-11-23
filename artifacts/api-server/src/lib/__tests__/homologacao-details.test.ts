@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
   buildHomologacaoDetailsReminder,
+  isInsideHomologacaoReminderWindow,
   isHomologacaoReminderDue,
   missingHomologacaoDetails,
+  nextHomologacaoReminderWindowStart,
 } from "../homologacao-details";
 
 describe("homologação required details", () => {
@@ -42,5 +44,47 @@ describe("homologação required details", () => {
     expect(isHomologacaoReminderDue(lastAttempt, null, 24, now)).toBe(false);
     expect(isHomologacaoReminderDue(lastAttempt, null, 1, now)).toBe(true);
     expect(isHomologacaoReminderDue(null, new Date(now + 1), 24, now)).toBe(false);
+  });
+
+  it("allows reminders only on selected weekdays and within the configured timezone window", () => {
+    const window = {
+      startTime: "09:00",
+      endTime: "17:00",
+      timeZone: "America/Sao_Paulo",
+      allowedDays: [1, 2, 3, 4, 5],
+    };
+    expect(isInsideHomologacaoReminderWindow(
+      new Date("2026-11-23T15:00:00Z"), // Monday, noon in São Paulo
+      window,
+    )).toBe(true);
+    expect(isInsideHomologacaoReminderWindow(
+      new Date("2026-11-23T10:00:00Z"), // Monday, 07:00 in São Paulo
+      window,
+    )).toBe(false);
+    expect(isInsideHomologacaoReminderWindow(
+      new Date("2026-11-22T15:00:00Z"), // Sunday, noon in São Paulo
+      window,
+    )).toBe(false);
+  });
+
+  it("defers a due reminder to the next allowed local start time", () => {
+    const window = {
+      startTime: "09:00",
+      endTime: "17:00",
+      timeZone: "America/Sao_Paulo",
+      allowedDays: [1, 2, 3, 4, 5],
+    };
+    expect(nextHomologacaoReminderWindowStart(
+      new Date("2026-11-23T10:00:00Z"),
+      window,
+    ).toISOString()).toBe("2026-11-23T12:00:00.000Z");
+    expect(nextHomologacaoReminderWindowStart(
+      new Date("2026-11-22T15:00:00Z"),
+      window,
+    ).toISOString()).toBe("2026-11-23T12:00:00.000Z");
+    expect(nextHomologacaoReminderWindowStart(
+      new Date("2026-11-23T23:00:00Z"),
+      window,
+    ).toISOString()).toBe("2026-11-24T12:00:00.000Z");
   });
 });

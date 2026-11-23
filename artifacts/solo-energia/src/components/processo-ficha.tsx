@@ -37,18 +37,33 @@ export function ProcessoFicha({
   const hashNavigated = useRef(false);
   const [uploading, setUploading] = useState(false);
   const [intervalDraft, setIntervalDraft] = useState("");
+  const [startTimeDraft, setStartTimeDraft] = useState("09:00");
+  const [endTimeDraft, setEndTimeDraft] = useState("17:00");
+  const [timeZoneDraft, setTimeZoneDraft] = useState("America/Sao_Paulo");
+  const [allowedDaysDraft, setAllowedDaysDraft] = useState([1, 2, 3, 4, 5]);
 
   const { data: processo, isLoading } = useQuery<Processo>({
     queryKey,
     queryFn: () => homologacaoGet<Processo>(basePath),
   });
-  const { data: reminderSettings } = useQuery<{ intervalHours: number }>({
+  const { data: reminderSettings } = useQuery<{
+    intervalHours: number;
+    startTime: string;
+    endTime: string;
+    timeZone: string;
+    allowedDays: number[];
+  }>({
     queryKey: reminderSettingsKey,
-    queryFn: () => homologacaoGet<{ intervalHours: number }>("/internal/homologacao/reminder-settings"),
+    queryFn: () => homologacaoGet("/internal/homologacao/reminder-settings"),
     enabled: isAdminView,
   });
   useEffect(() => {
-    if (reminderSettings) setIntervalDraft(String(reminderSettings.intervalHours));
+    if (!reminderSettings) return;
+    setIntervalDraft(String(reminderSettings.intervalHours));
+    setStartTimeDraft(reminderSettings.startTime);
+    setEndTimeDraft(reminderSettings.endTime);
+    setTimeZoneDraft(reminderSettings.timeZone);
+    setAllowedDaysDraft(reminderSettings.allowedDays);
   }, [reminderSettings]);
   useEffect(() => {
     if (hashNavigated.current || isLoading || !processo || !window.location.hash) return;
@@ -75,12 +90,22 @@ export function ProcessoFicha({
   });
   const saveReminderSettings = useMutation({
     mutationFn: () =>
-      homologacaoPatch<{ intervalHours: number }>("/internal/homologacao/reminder-settings", {
+      homologacaoPatch<{
+        intervalHours: number;
+        startTime: string;
+        endTime: string;
+        timeZone: string;
+        allowedDays: number[];
+      }>("/internal/homologacao/reminder-settings", {
         intervalHours: Number(intervalDraft),
+        startTime: startTimeDraft,
+        endTime: endTimeDraft,
+        timeZone: timeZoneDraft.trim(),
+        allowedDays: allowedDaysDraft,
       }),
     onSuccess: (settings) => {
       queryClient.setQueryData(reminderSettingsKey, settings);
-      toast({ title: "Intervalo de lembretes salvo" });
+      toast({ title: "Configuração de lembretes salva" });
     },
     onError: (err: Error) =>
       toast({ title: "Erro", description: err.message, variant: "destructive" }),
@@ -217,13 +242,13 @@ export function ProcessoFicha({
             )}
           </div>
           <form
-            className="flex items-end gap-2"
+            className="grid gap-3 md:grid-cols-2"
             onSubmit={(event) => {
               event.preventDefault();
               saveReminderSettings.mutate();
             }}
           >
-            <div className="flex-1">
+            <div>
               <label htmlFor={`reminder-interval-${projectId}`} className={labelCls}>Intervalo (horas, de 1 a 168)</label>
               <input
                 id={`reminder-interval-${projectId}`}
@@ -238,13 +263,89 @@ export function ProcessoFicha({
                 data-testid={`input-reminder-interval-${projectId}`}
               />
             </div>
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label htmlFor={`reminder-start-${projectId}`} className={labelCls}>Início permitido</label>
+                <input
+                  id={`reminder-start-${projectId}`}
+                  type="time"
+                  required
+                  value={startTimeDraft}
+                  onChange={(event) => setStartTimeDraft(event.target.value)}
+                  className={inputCls}
+                  data-testid={`input-reminder-start-${projectId}`}
+                />
+              </div>
+              <div>
+                <label htmlFor={`reminder-end-${projectId}`} className={labelCls}>Fim permitido</label>
+                <input
+                  id={`reminder-end-${projectId}`}
+                  type="time"
+                  required
+                  value={endTimeDraft}
+                  onChange={(event) => setEndTimeDraft(event.target.value)}
+                  className={inputCls}
+                  data-testid={`input-reminder-end-${projectId}`}
+                />
+              </div>
+            </div>
+            <div>
+              <label htmlFor={`reminder-timezone-${projectId}`} className={labelCls}>Fuso horário (IANA)</label>
+              <input
+                id={`reminder-timezone-${projectId}`}
+                type="text"
+                required
+                value={timeZoneDraft}
+                onChange={(event) => setTimeZoneDraft(event.target.value)}
+                className={inputCls}
+                placeholder="America/Sao_Paulo"
+                data-testid={`input-reminder-timezone-${projectId}`}
+              />
+            </div>
+            <fieldset className="min-w-0">
+              <legend className={labelCls}>Dias permitidos</legend>
+              <div className="flex flex-wrap gap-x-3 gap-y-2">
+                {[
+                  { day: 0, label: "Dom" },
+                  { day: 1, label: "Seg" },
+                  { day: 2, label: "Ter" },
+                  { day: 3, label: "Qua" },
+                  { day: 4, label: "Qui" },
+                  { day: 5, label: "Sex" },
+                  { day: 6, label: "Sáb" },
+                ].map(({ day, label }) => (
+                  <label key={day} className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+                    <input
+                      type="checkbox"
+                      checked={allowedDaysDraft.includes(day)}
+                      onChange={() => setAllowedDaysDraft((days) =>
+                        days.includes(day)
+                          ? days.filter((value) => value !== day)
+                          : [...days, day].sort(),
+                      )}
+                      className="accent-[hsl(var(--primary))]"
+                      data-testid={`checkbox-reminder-day-${day}-${projectId}`}
+                    />
+                    {label}
+                  </label>
+                ))}
+              </div>
+            </fieldset>
             <button
               type="submit"
-              disabled={saveReminderSettings.isPending || !intervalDraft || Number(intervalDraft) < 1 || Number(intervalDraft) > 168}
-              className="rounded-xl bg-primary px-3 py-2 text-xs text-primary-foreground disabled:opacity-50"
-              data-testid={`button-save-reminder-interval-${projectId}`}
+              disabled={
+                saveReminderSettings.isPending
+                || !intervalDraft
+                || Number(intervalDraft) < 1
+                || Number(intervalDraft) > 168
+                || !allowedDaysDraft.length
+                || startTimeDraft >= endTimeDraft
+                || !timeZoneDraft.trim()
+              }
+              className="md:col-span-2 justify-self-start rounded-xl bg-primary px-3 py-2 text-xs text-primary-foreground disabled:opacity-50"
+              data-testid={`button-save-reminder-settings-${projectId}`}
             >
-              {saveReminderSettings.isPending ? "Salvando…" : "Salvar"}
+              {saveReminderSettings.isPending ? "Salvando…" : "Salvar configuração"}
             </button>
           </form>
         </div>

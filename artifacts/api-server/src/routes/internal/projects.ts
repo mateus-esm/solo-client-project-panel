@@ -43,8 +43,9 @@ import { ensureClientIntakeDocuments } from "../../lib/client-intake";
 import {
   getHomologacaoReminderSettings,
   retryFailedHomologacaoDetailsReminder,
-  updateHomologacaoReminderInterval,
+  updateHomologacaoReminderSettings,
 } from "../../lib/homologacao-reminders";
+import { isValidHomologacaoReminderTimeZone } from "../../lib/homologacao-details";
 import {
   homologacaoAprovada,
   comprasGateError,
@@ -495,9 +496,17 @@ router.patch("/projects/:id", async (req, res) => {
 
 // --- Ficha do processo Enel (homologação) ---
 
-const homologacaoReminderIntervalSchema = z.object({
+const homologacaoReminderSettingsSchema = z.object({
   intervalHours: z.number().int().min(1).max(168),
-});
+  startTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
+  endTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
+  timeZone: z.string().refine(isValidHomologacaoReminderTimeZone, "Fuso horário inválido"),
+  allowedDays: z.array(z.number().int().min(0).max(6)).min(1)
+    .refine((days) => new Set(days).size === days.length, "Dias da semana duplicados"),
+}).refine(
+  (settings) => settings.startTime < settings.endTime,
+  { message: "O horário inicial deve ser anterior ao horário final", path: ["endTime"] },
+);
 
 router.get("/homologacao/reminder-settings", async (_req, res) => {
   try {
@@ -509,13 +518,13 @@ router.get("/homologacao/reminder-settings", async (_req, res) => {
 });
 
 router.patch("/homologacao/reminder-settings", async (req, res) => {
-  const parsed = homologacaoReminderIntervalSchema.safeParse(req.body);
+  const parsed = homologacaoReminderSettingsSchema.safeParse(req.body);
   if (!parsed.success) {
-    res.status(400).json({ message: "Intervalo inválido", errors: parsed.error.issues });
+    res.status(400).json({ message: "Configuração de lembretes inválida", errors: parsed.error.issues });
     return;
   }
   try {
-    res.json(await updateHomologacaoReminderInterval(parsed.data.intervalHours));
+    res.json(await updateHomologacaoReminderSettings(parsed.data));
   } catch (err) {
     logger.error({ err }, "Failed to update homologacao reminder settings");
     res.status(500).json({ message: "Internal server error" });

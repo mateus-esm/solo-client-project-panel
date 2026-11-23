@@ -10,8 +10,11 @@ import { and, eq, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
 import { logger } from "./logger";
 import {
   buildHomologacaoDetailsReminder,
+  isInsideHomologacaoReminderWindow,
   isHomologacaoReminderDue,
   missingHomologacaoDetails,
+  nextHomologacaoReminderWindowStart,
+  type HomologacaoReminderWindow,
 } from "./homologacao-details";
 import { getPortalUrl } from "./messaging";
 import { isPlausibleBrazilianPhone, isWhatsAppConfigured, sendText } from "./whatsmiau";
@@ -41,17 +44,27 @@ export async function getHomologacaoReminderSettings() {
   return settings ?? {
     id: SETTINGS_ROW_ID,
     intervalHours: DEFAULT_HOMOLOGACAO_REMINDER_INTERVAL_HOURS,
+    startTime: "09:00",
+    endTime: "17:00",
+    timeZone: "America/Sao_Paulo",
+    allowedDays: [1, 2, 3, 4, 5],
     updatedAt: new Date(),
   };
 }
 
-export async function updateHomologacaoReminderInterval(intervalHours: number) {
+export type HomologacaoReminderSettingsInput = HomologacaoReminderWindow & {
+  intervalHours: number;
+};
+
+export async function updateHomologacaoReminderSettings(
+  values: HomologacaoReminderSettingsInput,
+) {
   const [settings] = await db
     .insert(homologacaoReminderSettingsTable)
-    .values({ id: SETTINGS_ROW_ID, intervalHours, updatedAt: new Date() })
+    .values({ id: SETTINGS_ROW_ID, ...values, updatedAt: new Date() })
     .onConflictDoUpdate({
       target: homologacaoReminderSettingsTable.id,
-      set: { intervalHours, updatedAt: new Date() },
+      set: { ...values, updatedAt: new Date() },
     })
     .returning();
   const now = new Date();
@@ -61,7 +74,7 @@ export async function updateHomologacaoReminderInterval(intervalHours: number) {
       missingDetailsReminderNextAt: sql`COALESCE(
         ${homologacaoProcessosTable.missingDetailsReminderLastAttemptAt},
         ${now}
-      ) + (${intervalHours} * interval '1 hour')`,
+      ) + (${values.intervalHours} * interval '1 hour')`,
       updatedAt: now,
     })
     .where(and(
@@ -69,6 +82,25 @@ export async function updateHomologacaoReminderInterval(intervalHours: number) {
       isNotNull(homologacaoProcessosTable.missingDetailsReminderNextAt),
     ));
   return settings;
+}
+
+async function deferReminderUntilAllowedWindow(
+  projectId: number,
+  technicianId: number,
+  nextAt: Date,
+): Promise<void> {
+  await db
+    .update(homologacaoProcessosTable)
+    .set({ missingDetailsReminderNextAt: nextAt, updatedAt: new Date() })
+    .where(and(
+      eq(homologacaoProcessosTable.projectId, projectId),
+      eq(homologacaoProcessosTable.missingDetailsReminderTechnicianId, technicianId),
+      sql`EXISTS (
+        SELECT 1 FROM ${projectsTable}
+        WHERE ${projectsTable.id} = ${homologacaoProcessosTable.projectId}
+          AND ${projectsTable.homologacaoTechnicianId} = ${technicianId}
+      )`,
+    ));
 }
 
 async function getOrCreateProcess(projectId: number) {
@@ -495,6 +527,16 @@ export async function runHomologacaoDetailsReminders(): Promise<number> {
         settings.intervalHours,
       )
     ) continue;
+
+    const now = new Date();
+    if (!isInsideHomologacaoReminderWindow(now, settings)) {
+      await deferReminderUntilAllowedWindow(
+        project.id,
+        technician.id,
+        nextHomologacaoReminderWindowStart(now, settings),
+      );
+      continue;
+    }
 
     const attempted = await recordReminderAttempt({
       projectId: project.id,

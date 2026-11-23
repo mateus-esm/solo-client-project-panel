@@ -74,6 +74,10 @@ export type HomologacaoProcesso = typeof homologacaoProcessosTable.$inferSelect;
 export const homologacaoReminderSettingsTable = pgTable("homologacao_reminder_settings", {
   id: integer("id").primaryKey().default(1),
   intervalHours: integer("interval_hours").notNull().default(24),
+  startTime: text("start_time").notNull().default("09:00"),
+  endTime: text("end_time").notNull().default("17:00"),
+  timeZone: text("time_zone").notNull().default("America/Sao_Paulo"),
+  allowedDays: integer("allowed_days").array().notNull().default([1, 2, 3, 4, 5]),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
 });
 
