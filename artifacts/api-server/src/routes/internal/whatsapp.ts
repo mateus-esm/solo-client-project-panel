@@ -535,6 +535,10 @@ router.post("/whatsapp/:projectId/enviar", async (req, res) => {
       return;
     }
     const kind = kindParsed.data;
+    if (templateCode === "PRJ-01" && kind !== "cliente") {
+      res.status(400).json({ message: "O formulário só pode ser enviado ao cliente ou ao grupo do cliente" });
+      return;
+    }
 
     const [project] = await db.select().from(projectsTable).where(eq(projectsTable.id, projectId));
     if (!project) {

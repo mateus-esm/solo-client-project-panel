@@ -181,7 +181,7 @@ Ficamos à disposição para qualquer dúvida! ⚡`,
     nome: "Pagamento confirmado — Início oficial",
     quandoUsar: "Entrada confirmada",
     publico: "cliente",
-    vars: [NOME, { key: "linkFormulario", label: "Link do formulário" }],
+    vars: [NOME, { key: "linkFormulario", label: "Link do formulário", auto: "linkFormulario" }],
     body: `💬 *Atualização de Projeto — Início Oficial*
 
 Olá, {{nome}}! ☀️
@@ -203,7 +203,7 @@ Caso tenha qualquer dúvida no preenchimento, pode nos chamar por aqui. ⚡`,
     nome: "Solicitação de formulário de dados",
     quandoUsar: "No início do projeto",
     publico: "cliente",
-    vars: [NOME, { key: "linkFormulario", label: "Link do formulário" }],
+    vars: [NOME, { key: "linkFormulario", label: "Link do formulário", auto: "linkFormulario" }],
     body: `💬 *Atualização de Projeto — Formulário de Dados*
 
 Olá, {{nome}}! ☀️
@@ -211,6 +211,8 @@ Olá, {{nome}}! ☀️
 Para iniciarmos o desenvolvimento do seu projeto técnico, pedimos por favor o preenchimento do formulário abaixo:
 
 🔗 {{linkFormulario}}
+
+Entre com o seu e-mail cadastrado e informe o código de verificação que receber. Você pode salvar e continuar depois.
 
 Se tiver qualquer dúvida em algum campo, pode nos avisar por aqui. ⚡`,
   },

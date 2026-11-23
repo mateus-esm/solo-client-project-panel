@@ -53,6 +53,8 @@ interface Props {
   initialDestinationId?: string;
   /** Garante que PRJ-01 leve o cliente direto ao formulário, mesmo se houver cópia antiga salva. */
   forceClientIntakeMessage?: boolean;
+  /** Limita o envio do formulário aos canais do cliente, nunca aos grupos internos. */
+  clientIntakeMode?: boolean;
   /** Chaves a invalidar depois de criar grupo (o item-ação do checklist muda). */
   invalidateKeys?: unknown[][];
 }
@@ -62,6 +64,7 @@ export function NotificarWhatsApp({
   initialTemplateCode,
   initialDestinationId,
   forceClientIntakeMessage = false,
+  clientIntakeMode = false,
   invalidateKeys = [],
 }: Props) {
   const { toast } = useToast();
@@ -99,7 +102,11 @@ export function NotificarWhatsApp({
   /** true depois que o operador mexe no texto — aí paramos de sobrescrever. */
   const [textoTocado, setTextoTocado] = useState(false);
 
-  const destinos = ctx?.destinos ?? [];
+  const todosDestinos = ctx?.destinos ?? [];
+  const restringirAoCliente = clientIntakeMode || template?.code === "PRJ-01";
+  const destinos = restringirAoCliente
+    ? todosDestinos.filter((d) => d.id === "privado:cliente" || d.id === "grupo:cliente")
+    : todosDestinos;
   const destino = destinos.find((d) => d.id === destinoId) ?? destinos[0] ?? null;
 
   // Preenche as variáveis com o contexto do projeto ao escolher um template.
@@ -107,6 +114,13 @@ export function NotificarWhatsApp({
     const iniciais: Record<string, string> = {};
     for (const v of t.vars) iniciais[v.key] = ctx?.contexto[v.auto ?? v.key] ?? "";
     setTemplate(t);
+    if (
+      (clientIntakeMode || t.code === "PRJ-01") &&
+      destinoId !== "privado:cliente" &&
+      destinoId !== "grupo:cliente"
+    ) {
+      setDestinoId("privado:cliente");
+    }
     setValores(iniciais);
     const templateValues = { ...ctx?.contexto, ...iniciais };
     setAttachmentUrl(t.attachmentUrl ? renderTemplate(t.attachmentUrl, templateValues) : "");
@@ -235,7 +249,10 @@ export function NotificarWhatsApp({
   }
 
   return (
-    <div id="bloco-whatsapp" className="bg-card border border-white/5 rounded-3xl p-6 mb-6">
+    <div
+      id={clientIntakeMode ? "bloco-whatsapp-intake" : "bloco-whatsapp"}
+      className="bg-card border border-white/5 rounded-3xl p-6 mb-6"
+    >
       <div className="flex items-center justify-between mb-4">
         <h2 className="text-sm font-medium text-foreground flex items-center gap-2">
           <MessageCircle className="w-4 h-4 text-primary" /> Notificar por WhatsApp
@@ -263,6 +280,14 @@ export function NotificarWhatsApp({
           />
         ))}
       </div>
+      {clientIntakeMode && (
+        <p
+          className="text-xs text-muted-foreground -mt-2 mb-5"
+          data-testid="text-client-intake-destinations"
+        >
+          Envie no privado do cliente ou vincule/crie o grupo do cliente. Grupos internos não recebem este formulário.
+        </p>
+      )}
 
       {/* ── Template ────────────────────────────────────────────────────────── */}
       <div className="flex items-center justify-between mb-2">

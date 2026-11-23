@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link, useRoute, useLocation } from "wouter";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Zap, MapPin, Wallet, TrendingUp, Wrench, FileCheck2, Package, ClipboardList, Mail, MessageCircle, Loader2, CheckCircle2, Send } from "lucide-react";
+import { ArrowLeft, Zap, MapPin, Wallet, TrendingUp, Wrench, FileCheck2, Package, ClipboardList, Mail, MessageCircle, Loader2, CheckCircle2 } from "lucide-react";
 import { InternalLayout } from "@/components/internal-layout";
 import { ProcessoFicha } from "@/components/processo-ficha";
 import { ChecklistGroups } from "@/components/checklist-groups";
@@ -126,14 +126,26 @@ function ClientIntakePanel({
 }) {
   const { toast } = useToast();
   const queryClient = useQueryClient();
+  const [whatsappAberto, setWhatsappAberto] = useState(false);
   const invite = useMutation({
-    mutationFn: (channel: "email" | "whatsapp" | "both") =>
-      api.post<{ sent: string[]; failed?: string[] }>("/internal/projects/" + project.id + "/client-intake/invite", { channel }),
+    mutationFn: () =>
+      api.post<{ sent: string[]; failed?: string[] }>(
+        "/internal/projects/" + project.id + "/client-intake/invite",
+        { channel: "email" },
+      ),
     onSuccess: (result) => {
       queryClient.invalidateQueries({ queryKey: invalidateKey });
+      const falhas = result.failed ?? [];
+      const titulo = falhas.length
+        ? result.sent.length ? "Convite enviado parcialmente" : "Convite não enviado"
+        : "Convite enviado";
       toast({
-        title: "Convite enviado",
-        description: [...result.sent, ...(result.failed ?? [])].join(" · ") || "Confira os canais configurados.",
+        title: titulo,
+        description: [
+          result.sent.length ? `Enviado: ${result.sent.join(", ")}` : "",
+          falhas.length ? `Falhou: ${falhas.join(", ")}` : "",
+        ].filter(Boolean).join(" · ") || "Nenhum destinatário recebeu o convite.",
+        variant: falhas.length && !result.sent.length ? "destructive" : "default",
       });
     },
     onError: (err: Error) => toast({ title: "Erro ao enviar convite", description: err.message, variant: "destructive" }),
@@ -226,16 +238,31 @@ function ClientIntakePanel({
 
       <div className="flex flex-wrap items-center gap-2 mt-5 pt-4 border-t border-white/5">
         <span className="text-xs text-muted-foreground mr-1">Enviar formulário:</span>
-        <Button variant="outline" size="sm" disabled={invite.isPending} onClick={() => invite.mutate("email")}>
+        <Button variant="outline" size="sm" disabled={invite.isPending} onClick={() => invite.mutate()}>
           {invite.isPending ? <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" /> : <Mail className="w-3.5 h-3.5 mr-1.5" />} E-mail
         </Button>
-        <Button variant="outline" size="sm" disabled={invite.isPending} onClick={() => invite.mutate("whatsapp")}>
-          <MessageCircle className="w-3.5 h-3.5 mr-1.5" /> WhatsApp
-        </Button>
-        <Button variant="outline" size="sm" disabled={invite.isPending} onClick={() => invite.mutate("both")}>
-          <Send className="w-3.5 h-3.5 mr-1.5" /> Ambos
+        <Button
+          variant="outline"
+          size="sm"
+          data-testid="button-client-intake-whatsapp"
+          onClick={() => setWhatsappAberto((aberto) => !aberto)}
+        >
+          <MessageCircle className="w-3.5 h-3.5 mr-1.5" />
+          {whatsappAberto ? "Fechar WhatsApp" : "WhatsApp com template"}
         </Button>
       </div>
+      {whatsappAberto && (
+        <div className="mt-5" data-testid="section-client-intake-whatsapp">
+          <NotificarWhatsApp
+            key={`${project.id}-client-intake`}
+            projectId={project.id}
+            initialTemplateCode="PRJ-01"
+            forceClientIntakeMessage
+            clientIntakeMode
+            invalidateKeys={[invalidateKey]}
+          />
+        </div>
+      )}
     </div>
   );
 }

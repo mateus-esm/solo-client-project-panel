@@ -314,7 +314,14 @@ router.post("/projects/:id/client-intake/invite", async (req, res) => {
         .select({ email: projectAccessEmailsTable.email })
         .from(projectAccessEmailsTable)
         .where(eq(projectAccessEmailsTable.projectId, projectId));
-      const recipients = [...new Set([project.clientEmail, ...additionalAccess.map((row) => row.email)])];
+      const recipients = [
+        ...new Set([project.clientEmail, ...additionalAccess.map((row) => row.email)]
+          .map((email) => email.trim())
+          .filter(Boolean)),
+      ];
+      if (recipients.length === 0) {
+        failed.push("email: nenhum destinatário cadastrado");
+      }
       const results = await Promise.all(
         recipients.map((email) => sendMessageEmail(email, project.clientName, title, customMessage || body)),
       );
