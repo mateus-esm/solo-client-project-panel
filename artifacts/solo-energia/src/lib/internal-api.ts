@@ -364,7 +364,27 @@ export interface Purchase {
   observacoes: string | null;
   supplierNotifiedAt: string | null;
   supplierQuoteRequestedAt: string | null;
+  serviceId: number | null;
+  entregaTipo: "entrega" | "retirada";
   createdAt: string;
+}
+
+export interface MaterialChainStep {
+  key: string;
+  label: string;
+  done: boolean;
+}
+
+export interface MaterialChain {
+  executionServiceId: number | null;
+  visitServiceIds: number[];
+  items: { id: number; descricao: string; quantidade: number; unidade: string }[];
+  ownItems: { id: number; descricao: string; quantidade: number; unidade: string }[];
+  listaTravada: boolean;
+  purchases: Purchase[];
+  steps: MaterialChainStep[];
+  liberado: boolean;
+  motivo: string | null;
 }
 
 // ─── Financeiro do projeto ────────────────────────────────────────────────────
@@ -496,6 +516,7 @@ export interface ServiceFileItem {
 
 export interface ServiceItem {
   id: number;
+  execucaoServicoId: number | null;
   projectId: number | null;
   name: string;
   tipoServico: string | null;

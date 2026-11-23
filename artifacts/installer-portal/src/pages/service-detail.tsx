@@ -21,6 +21,7 @@ import { useToast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
 import { ServiceExecutionCard } from '@/components/service-execution';
 import { ReturnsCard } from '@/components/service-returns';
+import { ServiceMaterialsCard } from '@/components/service-materials';
 import { ServiceChecklist, serviceChecklistMissingItems } from '@/components/service-checklist';
 import {
   Dialog,
@@ -678,6 +679,7 @@ export default function ServiceDetail() {
             <>
               {/* Team escalation */}
               <ServiceTeamCard service={service} />
+              <ServiceMaterialsCard service={service} />
               {(service.propostaStatus === 'rascunho' || service.propostaStatus === 'assinada') && (
                 <ServiceExecutionCard service={service} checklistMissing={checklistMissing.length} />
               )}

@@ -12,6 +12,8 @@ import {
   insertServiceSchema,
   insertServiceFileSchema,
   type ServiceFile,
+  serviceMaterialItemsTable,
+  projectPurchasesTable,
 } from "@workspace/db/schema";
 import { eq, and, desc, inArray, sql, type SQL } from "drizzle-orm";
 import { z } from "zod/v4";
@@ -20,6 +22,15 @@ import { ObjectStorageService } from "../../lib/objectStorage";
 import { serviceChecklistKey } from "../../lib/service-checklists";
 import { loadExecution } from "../../lib/execution";
 import { sendServiceProposalSchema } from "../../lib/service-proposal";
+
+import {
+  loadMaterialChain,
+  loadMaterialItems,
+  materialListLockReason,
+  materialItemsSchema,
+  replaceMaterialItems,
+  validateVisitLink,
+} from "../../lib/service-materials";
 
 const router: IRouter = Router();
 const objectStorage = new ObjectStorageService();
@@ -207,6 +218,16 @@ router.post("/services", async (req, res) => {
       res.status(400).json({ message: "Dados inválidos", errors: parsed.error.issues });
       return;
     }
+    if (parsed.data.execucaoServicoId != null) {
+      const linkError = await validateVisitLink(
+        { id: -1, projectId: parsed.data.projectId ?? null, tipoServico: parsed.data.tipoServico ?? null },
+        parsed.data.execucaoServicoId,
+      );
+      if (linkError) {
+        res.status(400).json({ message: linkError });
+        return;
+      }
+    }
     const [service] = await db.insert(servicesTable).values(parsed.data).returning();
     res.status(201).json({ ...service, files: [] });
   } catch (err) {
@@ -300,6 +321,76 @@ router.put("/services/:id/quality-rating", async (req, res) => {
   }
 });
 
+// ─── Visita Técnica: materiais e cadeia até a liberação ──────────────────────
+
+router.get("/services/:id/materials-chain", async (req, res) => {
+  try {
+    const id = parseInt(String(req.params.id), 10);
+    if (isNaN(id)) {
+      res.status(400).json({ message: "ID inválido" });
+      return;
+    }
+    const [service] = await db
+      .select({ id: servicesTable.id, execucaoServicoId: servicesTable.execucaoServicoId })
+      .from(servicesTable)
+      .where(eq(servicesTable.id, id));
+    if (!service) {
+      res.status(404).json({ message: "Serviço não encontrado" });
+      return;
+    }
+    res.json(await loadMaterialChain(id));
+  } catch (err) {
+    req.log.error({ err }, "Failed to load material chain");
+    res.status(500).json({ message: "Internal server error" });
+  }
+});
+
+router.put("/services/:id/materials", async (req, res) => {
+  try {
+    const id = parseInt(String(req.params.id), 10);
+    const parsed = materialItemsSchema.safeParse(req.body);
+    if (isNaN(id) || !parsed.success) {
+      res.status(400).json({ message: "Dados inválidos", errors: parsed.success ? undefined : parsed.error.issues });
+      return;
+    }
+    const [service] = await db
+      .select({ id: servicesTable.id, execucaoServicoId: servicesTable.execucaoServicoId })
+      .from(servicesTable)
+      .where(eq(servicesTable.id, id));
+    if (!service) {
+      res.status(404).json({ message: "Serviço não encontrado" });
+      return;
+    }
+    if (service.execucaoServicoId == null) {
+      res.status(409).json({ message: "Vincule a visita a um serviço de execução antes de registrar materiais." });
+      return;
+    }
+    const lock = await materialListLockReason(id);
+    if (lock) {
+      res.status(409).json({ message: lock });
+      return;
+    }
+    res.json(await replaceMaterialItems(id, parsed.data.items));
+  } catch (err) {
+    req.log.error({ err }, "Failed to save material list");
+    res.status(500).json({ message: "Internal server error" });
+  }
+});
+
+router.get("/services/:id/materials", async (req, res) => {
+  try {
+    const id = parseInt(String(req.params.id), 10);
+    if (isNaN(id)) {
+      res.status(400).json({ message: "ID inválido" });
+      return;
+    }
+    res.json(await loadMaterialItems(id));
+  } catch (err) {
+    req.log.error({ err }, "Failed to load material list");
+    res.status(500).json({ message: "Internal server error" });
+  }
+});
+
 router.get("/services/:id/execution", async (req, res) => {
   try {
     const id = parseInt(String(req.params.id), 10);
@@ -321,6 +412,28 @@ router.patch("/services/:id", async (req, res) => {
     if (!parsed.success) {
       res.status(400).json({ message: "Dados inválidos", errors: parsed.error.issues });
       return;
+    }
+    if (parsed.data.execucaoServicoId != null) {
+      const [visit] = await db
+        .select({ id: servicesTable.id, projectId: servicesTable.projectId, tipoServico: servicesTable.tipoServico })
+        .from(servicesTable)
+        .where(eq(servicesTable.id, id));
+      if (!visit) {
+        res.status(404).json({ message: "Serviço não encontrado" });
+        return;
+      }
+      const linkError = await validateVisitLink(
+        {
+          id,
+          projectId: parsed.data.projectId !== undefined ? parsed.data.projectId : visit.projectId,
+          tipoServico: parsed.data.tipoServico !== undefined ? parsed.data.tipoServico : visit.tipoServico,
+        },
+        parsed.data.execucaoServicoId,
+      );
+      if (linkError) {
+        res.status(400).json({ message: linkError });
+        return;
+      }
     }
     if (
       parsed.data.equipeExecucao !== undefined ||
@@ -406,6 +519,9 @@ router.delete("/services/:id", async (req, res) => {
         await tx.delete(serviceReturnPhotosTable).where(inArray(serviceReturnPhotosTable.returnId, returnIds));
         await tx.delete(serviceReturnsTable).where(eq(serviceReturnsTable.serviceId, id));
       }
+      await tx.delete(serviceMaterialItemsTable).where(eq(serviceMaterialItemsTable.visitServiceId, id));
+      await tx.update(servicesTable).set({ execucaoServicoId: null }).where(eq(servicesTable.execucaoServicoId, id));
+      await tx.update(projectPurchasesTable).set({ serviceId: null }).where(eq(projectPurchasesTable.serviceId, id));
       await tx.delete(servicesTable).where(eq(servicesTable.id, id));
     });
     res.status(204).end();

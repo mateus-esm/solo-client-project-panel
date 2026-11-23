@@ -158,6 +158,10 @@ export function ServiceExecutionCard({ service, checklistMissing }: { service: S
   const sessions = service.execution ?? [];
   const open = sessions.find((s) => !s.endedAt) ?? null;
   const finished = service.status === 'Concluído';
+  const releaseBlock =
+    service.execucaoServicoId == null && service.materiais && !service.materiais.liberado
+      ? service.materiais.motivo
+      : null;
 
   const handleStart = () =>
     start.mutate(service.id, {
@@ -179,8 +183,13 @@ export function ServiceExecutionCard({ service, checklistMissing }: { service: S
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-5">
+        {!finished && !open && releaseBlock && (
+          <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm" data-testid="text-release-blocked">
+            Serviço ainda não liberado: {releaseBlock}
+          </p>
+        )}
         {!finished && !open && (
-          <Button size="lg" data-testid="button-start-service" disabled={start.isPending} onClick={handleStart}>
+          <Button size="lg" data-testid="button-start-service" disabled={start.isPending || Boolean(releaseBlock)} onClick={handleStart}>
             {start.isPending ? <Loader2 className="mr-2 h-5 w-5 animate-spin" /> : <Play className="mr-2 h-5 w-5" />}
             {sessions.length ? 'Retomar serviço (novo dia)' : 'Iniciar serviço'}
           </Button>

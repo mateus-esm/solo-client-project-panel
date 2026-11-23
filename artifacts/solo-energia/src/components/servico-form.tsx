@@ -44,6 +44,8 @@ import {
   formatBRL,
 } from "@/lib/internal-api";
 
+import { MaterialChainSection } from "@/components/material-chain-section";
+
 const NONE = "__none__";
 
 // Converts an ISO timestamp to the value shape <input type="datetime-local"> expects.
@@ -75,6 +77,7 @@ interface FormState {
   outrosCustos: string;
   formaPagamento: string;
   pixConta: string;
+  execucaoServicoId: string;
 }
 
 interface ProposalFormState {
@@ -123,6 +126,7 @@ const EMPTY: FormState = {
   outrosCustos: "",
   formaPagamento: "",
   pixConta: "",
+  execucaoServicoId: NONE,
 };
 
 /** Seletor de projeto com busca — em listas grandes o Select puro esconde nomes. */
@@ -586,6 +590,18 @@ export function ServicoFormDialog({
     form.tipoServico && !SERVICE_TIPOS.includes(form.tipoServico as (typeof SERVICE_TIPOS)[number])
       ? [form.tipoServico, ...SERVICE_TIPOS]
       : [...SERVICE_TIPOS];
+  const { data: allServices } = useQuery<ServiceItem[]>({
+    queryKey: ["internal-services"],
+    queryFn: () => api.get<ServiceItem[]>("/internal/services"),
+  });
+  const isVisitForm = form.tipoServico === "Visita Técnica";
+  const linkableServices = (allServices ?? []).filter(
+    (s) =>
+      form.projectId !== NONE &&
+      String(s.projectId) === form.projectId &&
+      s.id !== service?.id &&
+      s.tipoServico !== "Visita Técnica",
+  );
   const teamNames = (installers ?? []).map((acc) => acc.teamName);
   const legacyTeam = form.equipeExecucao && !teamNames.includes(form.equipeExecucao) ? form.equipeExecucao : null;
 
@@ -613,6 +629,7 @@ export function ServicoFormDialog({
         outrosCustos: service.outrosCustos != null ? String(service.outrosCustos) : "",
         formaPagamento: service.formaPagamento ?? "",
         pixConta: service.pixConta ?? "",
+        execucaoServicoId: service.execucaoServicoId ? String(service.execucaoServicoId) : NONE,
       });
       setProposal({
         teamName: service.propostaEquipe ?? service.equipeExecucao ?? "",
@@ -658,6 +675,10 @@ export function ServicoFormDialog({
     outrosCustos: form.outrosCustos ? Number(form.outrosCustos) : null,
     formaPagamento: form.formaPagamento || null,
     pixConta: form.pixConta || null,
+    execucaoServicoId:
+      form.tipoServico === "Visita Técnica" && form.execucaoServicoId !== NONE
+        ? Number(form.execucaoServicoId)
+        : null,
   });
 
   const saveMutation = useMutation({
@@ -763,6 +784,31 @@ export function ServicoFormDialog({
               <Input type="number" value={form.valorServico} onChange={set("valorServico")} />
             </div>
           </div>
+
+          {isVisitForm && (
+            <div>
+              <Label>Serviço de execução liberado por esta visita</Label>
+              <Select
+                value={form.execucaoServicoId}
+                onValueChange={(v) => setForm((f) => ({ ...f, execucaoServicoId: v }))}
+              >
+                <SelectTrigger data-testid="select-execucao-servico">
+                  <SelectValue placeholder="Selecione" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={NONE}>Nenhum</SelectItem>
+                  {linkableServices.map((s) => (
+                    <SelectItem key={s.id} value={String(s.id)}>
+                      #{s.id} — {s.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              {form.projectId === NONE && (
+                <p className="text-[11px] text-muted-foreground mt-1">Escolha o projeto para listar os serviços.</p>
+              )}
+            </div>
+          )}
 
           <div className="grid md:grid-cols-3 gap-3">
             <div>
@@ -1078,6 +1124,7 @@ export function ServicoFormDialog({
                 <UploadSection service={service} target="comprovante" title="Comprovante de pagamento" icon={Receipt} />
               </div>
               <MembersPicker service={service} teamName={service.equipeExecucao ?? ""} />
+              <MaterialChainSection service={service} />
               <ExecutionSection serviceId={service.id} />
               <ReturnsPanel serviceId={service.id} canOpen />
               {service.status === "Concluído" && <QualityRatingSection service={service} />}

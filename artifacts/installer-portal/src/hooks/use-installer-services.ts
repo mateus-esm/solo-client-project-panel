@@ -74,7 +74,25 @@ export interface RdoInput {
   nextSteps?: string;
 }
 
+export interface MaterialItem {
+  id: number;
+  descricao: string;
+  quantidade: number;
+  unidade: string;
+}
+
+export interface MaterialChain {
+  executionServiceId: number | null;
+  items: MaterialItem[];
+  listaTravada?: boolean;
+  steps: { key: string; label: string; done: boolean }[];
+  liberado: boolean;
+  motivo: string | null;
+}
+
 export interface Service {
+  execucaoServicoId?: number | null;
+  materiais?: MaterialChain | null;
   id: number;
   projectId: number | null;
   name: string;
@@ -386,6 +404,27 @@ export function useEndExecution() {
     onSuccess: (_d, v) => {
       queryClient.invalidateQueries({ queryKey: ['installer', 'services'] });
       queryClient.invalidateQueries({ queryKey: ['installer', 'services', String(v.id)] });
+    },
+  });
+}
+
+export function useSaveMaterials() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, items }: { id: number; items: { descricao: string; quantidade: number; unidade: string }[] }) => {
+      const res = await fetch(`/api/installer/services/${id}/materials`, {
+        method: 'PUT',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ items }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.message ?? 'Falha ao salvar materiais');
+      return data;
+    },
+    onSuccess: (_d, v) => {
+      queryClient.invalidateQueries({ queryKey: ['installer', 'services'] });
+      queryClient.invalidateQueries({ queryKey: ['installer', 'services', v.id] });
     },
   });
 }

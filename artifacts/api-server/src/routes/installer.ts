@@ -40,6 +40,14 @@ import {
   storeReturnPhoto,
   toInstallerReturn,
 } from "../lib/returns";
+import {
+  executionReleaseGate,
+  loadMaterialItems,
+  materialListLockReason,
+  materialItemsSchema,
+  replaceMaterialItems,
+  toTeamChain,
+} from "../lib/service-materials";
 import { EXECUTION_TEMPLATE_CODES } from "../lib/execution-templates";
 import {
   hashPassword,
@@ -316,7 +324,11 @@ router.get("/installer/services/:id", requireInstaller, async (req: InstallerReq
     const execution = ["rascunho", "assinada"].includes(service.propostaStatus)
       ? await loadExecution(id)
       : [];
-    res.json({ ...toInstallerService(service), files, members, execution });
+    // Cadeia de materiais: apenas etapas e itens — sem compras nem fornecedores.
+    const materiais = ["rascunho", "assinada"].includes(service.propostaStatus)
+      ? await toTeamChain(id)
+      : null;
+    res.json({ ...toInstallerService(service), files, members, execution, materiais });
   } catch (err) {
     req.log.error({ err }, "Failed to get installer service");
     res.status(500).json({ message: "Internal server error" });
@@ -464,6 +476,42 @@ router.patch(
     }
   },
 );
+
+router.put("/installer/services/:id/materials", requireInstaller, async (req: InstallerRequest, res) => {
+  try {
+    const id = Number.parseInt(String(req.params.id), 10);
+    const parsed = materialItemsSchema.safeParse(req.body);
+    if (!Number.isInteger(id) || !parsed.success) {
+      res.status(400).json({ message: "Informe descrição e quantidade válidas para cada material." });
+      return;
+    }
+    const service = await findManagedService(req, id);
+    if (!service) {
+      res.status(404).json({ message: "Serviço não encontrado" });
+      return;
+    }
+    if (service.execucaoServicoId == null) {
+      res.status(409).json({ message: "Este serviço não é uma visita técnica vinculada a uma execução." });
+      return;
+    }
+    if (service.status === "Concluído") {
+      res.status(409).json({ message: "Serviços concluídos não podem ser editados" });
+      return;
+    }
+    const lock = await materialListLockReason(id);
+    if (lock) {
+      res.status(409).json({ message: lock });
+      return;
+    }
+    const items = await replaceMaterialItems(id, parsed.data.items);
+    res.json({
+      items: items.map((i) => ({ id: i.id, descricao: i.descricao, quantidade: i.quantidade, unidade: i.unidade })),
+    });
+  } catch (err) {
+    req.log.error({ err }, "Failed to save visit material list");
+    res.status(500).json({ message: "Internal server error" });
+  }
+});
 
 router.post(
   "/installer/services/:id/checklist/:itemKey/evidence",
@@ -1178,6 +1226,14 @@ router.post("/installer/services/:id/execution/start", requireInstaller, async (
       res.status(404).json({ message: "Serviço não encontrado" });
       return;
     }
+    const gate = await executionReleaseGate(id);
+    if (!gate.liberado) {
+      res.status(409).json({
+        message: `Serviço ainda não liberado para execução. ${gate.motivo}`,
+        bloqueio: gate.motivo,
+      });
+      return;
+    }
     const members = await loadServiceMembers(id, req.installer!.id);
 
     const { service, session } = await db.transaction(async (tx) => {
@@ -1458,6 +1514,16 @@ router.post("/installer/services/:id/execution/end", requireInstaller, async (re
         .where(and(eq(serviceFilesTable.serviceId, id), eq(serviceFilesTable.kind, `rdo:${open.id}`)))
         .limit(1);
       if (!photo) throw new ExecutionError(409, "Anexe ao menos uma foto do dia ao RDO.");
+
+      if (kind === "final" && current.execucaoServicoId != null) {
+        const visitItems = await loadMaterialItems(id);
+        if (visitItems.length === 0) {
+          throw new ExecutionError(
+            409,
+            "Registre a lista de materiais da visita antes de finalizar.",
+          );
+        }
+      }
 
       if (kind === "final") {
         const pending = await pendingChecklistItems(current);

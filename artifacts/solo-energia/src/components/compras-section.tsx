@@ -183,6 +183,7 @@ function PurchaseActionDialog({
             transportadora: purchase.transportadora ?? "",
             codigoRastreio: purchase.codigoRastreio ?? "",
             previsaoEntrega: purchase.previsaoEntrega ?? "",
+            entregaTipo: purchase.entregaTipo ?? "entrega",
           }
         : {
             dataRecebimento: purchase.dataRecebimento ?? "",
@@ -212,7 +213,8 @@ function PurchaseActionDialog({
           : action === "logistica"
             ? {
                 status: "logistica_programada",
-                transportadora: form.transportadora || null,
+                entregaTipo: form.entregaTipo === "retirada" ? "retirada" : "entrega",
+                transportadora: form.entregaTipo === "retirada" ? form.transportadora || "Retirada na loja" : form.transportadora || null,
                 codigoRastreio: form.codigoRastreio || null,
                 previsaoEntrega: form.previsaoEntrega || null,
               }
@@ -243,7 +245,7 @@ function PurchaseActionDialog({
         ]
       : action === "logistica"
         ? [
-            { key: "transportadora", label: "Transportadora *", required: true },
+            { key: "transportadora", label: form.entregaTipo === "retirada" ? "Local de retirada" : "Transportadora *", required: form.entregaTipo !== "retirada" },
             { key: "codigoRastreio", label: "Código de rastreio" },
             { key: "previsaoEntrega", label: "Previsão de entrega", type: "date" },
           ]
@@ -264,6 +266,18 @@ function PurchaseActionDialog({
           <p className="text-xs text-muted-foreground">
             {purchase.descricao} · {purchase.supplierName}
           </p>
+          {action === "logistica" && (
+            <div>
+              <Label className="text-xs">Tipo</Label>
+              <Select value={form.entregaTipo ?? "entrega"} onValueChange={(v) => setForm((s) => ({ ...s, entregaTipo: v }))}>
+                <SelectTrigger className="h-9"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="entrega">Entrega no local</SelectItem>
+                  <SelectItem value="retirada">Retirada na loja</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+          )}
           {fields.map((f) => (
             <div key={f.key}>
               <Label className="text-xs">{f.label}</Label>
@@ -467,6 +481,11 @@ export function ComprasSection({
                   <div className="flex items-center gap-2 flex-wrap">
                     <p className="text-sm text-foreground">{p.descricao}</p>
                     {statusBadge(p)}
+                    {p.serviceId != null && (
+                      <span className="text-[10px] rounded-full px-2 py-0.5 bg-primary/10 text-primary">
+                        Materiais da visita · serviço #{p.serviceId}
+                      </span>
+                    )}
                   </div>
                   <p className="text-xs text-muted-foreground mt-0.5">
                     {p.supplierName} · {SUPPLIER_TIPO_LABELS[p.categoria]}

@@ -60,6 +60,8 @@ export const servicesTable = pgTable("services", {
   escalacaoEnviadaEm: timestamp("escalacao_enviada_em"),
   escalacaoDecididaPor: text("escalacao_decidida_por"),
   escalacaoDecididaEm: timestamp("escalacao_decidida_em"),
+  /** Visita Técnica: serviço de execução que esta visita libera (mesmo projeto). */
+  execucaoServicoId: integer("execucao_servico_id"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
 });
@@ -147,3 +149,16 @@ export const serviceDailyReportsTable = pgTable("service_daily_reports", {
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 export type ServiceDailyReport = typeof serviceDailyReportsTable.$inferSelect;
+
+// ─── Levantamento de materiais da Visita Técnica ─────────────────────────────
+// Itens vinculados à visita; a lista alimenta cotação → compra → entrega do
+// serviço de execução ligado. Nunca contém custos nem fornecedor.
+export const serviceMaterialItemsTable = pgTable("service_material_items", {
+  id: serial("id").primaryKey(),
+  visitServiceId: integer("visit_service_id").notNull(),
+  descricao: text("descricao").notNull(),
+  quantidade: real("quantidade").notNull(),
+  unidade: text("unidade").notNull().default("un"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+export type ServiceMaterialItem = typeof serviceMaterialItemsTable.$inferSelect;

@@ -8,11 +8,13 @@ import {
   insertPurchaseSchema,
   clientsTable,
   plantsTable,
+  servicesTable,
 } from "@workspace/db/schema";
 import { eq, and, asc, ne } from "drizzle-orm";
 import { z } from "zod/v4";
 import { sendWhatsApp } from "../../lib/messaging";
 import { numero } from "../../lib/sales-payload";
+import { loadMaterialChain, formatMaterialList } from "../../lib/service-materials";
 
 const router: IRouter = Router();
 
@@ -169,7 +171,12 @@ const STATUS_ORDER = ["cotacao", "comprada", "logistica_programada", "recebida"]
 function validateStatusTransition(
   from: string,
   to: string,
-  merged: { valor: number | null; transportadora: string | null; dataRecebimento: string | null },
+  merged: {
+    valor: number | null;
+    transportadora: string | null;
+    dataRecebimento: string | null;
+    entregaTipo: string;
+  },
 ): string | null {
   if (from === to) return null;
   const fromIdx = STATUS_ORDER.indexOf(from as (typeof STATUS_ORDER)[number]);
@@ -182,7 +189,7 @@ function validateStatusTransition(
   if (toIdx >= 1 && merged.valor == null) {
     return "Informe o valor da compra para registrá-la.";
   }
-  if (toIdx >= 2 && !merged.transportadora) {
+  if (toIdx >= 2 && merged.entregaTipo !== "retirada" && !merged.transportadora) {
     return "Informe a transportadora para programar a logística.";
   }
   if (toIdx >= 3 && !merged.dataRecebimento) {
@@ -373,6 +380,7 @@ router.patch("/purchases/:id", async (req, res) => {
           parsed.data.dataRecebimento !== undefined
             ? parsed.data.dataRecebimento
             : current.dataRecebimento,
+        entregaTipo: parsed.data.entregaTipo ?? current.entregaTipo,
       };
       const transitionError = validateStatusTransition(current.status, parsed.data.status, merged);
       if (transitionError) {
@@ -394,6 +402,74 @@ router.patch("/purchases/:id", async (req, res) => {
     res.json(row);
   } catch (err) {
     req.log.error({ err }, "Failed to update purchase");
+    res.status(500).json({ message: "Internal server error" });
+  }
+});
+
+// Cria a cotação a partir da lista de materiais da Visita Técnica ligada ao
+// serviço de execução (aceita o id da visita ou o do serviço de execução).
+const quotationFromVisitSchema = z.object({
+  supplierId: z.number().int(),
+  valorCotacao: z.number().nonnegative().nullish(),
+  entregaTipo: z.enum(["entrega", "retirada"]).optional(),
+});
+
+router.post("/services/:id/materials/quotation", async (req, res) => {
+  try {
+    const id = parseInt(String(req.params.id), 10);
+    const parsed = quotationFromVisitSchema.safeParse(req.body);
+    if (isNaN(id) || !parsed.success) {
+      res.status(400).json({ message: "Dados inválidos" });
+      return;
+    }
+    const chain = await loadMaterialChain(id);
+    if (!chain || !chain.executionServiceId) {
+      res.status(404).json({ message: "Este serviço não tem visita técnica vinculada" });
+      return;
+    }
+    if (!chain.steps[0].done) {
+      res.status(409).json({ message: "Conclua a visita técnica antes de cotar os materiais." });
+      return;
+    }
+    if (chain.items.length === 0) {
+      res.status(409).json({ message: "A visita não registrou a lista de materiais." });
+      return;
+    }
+    if (chain.purchases.length > 0) {
+      res.status(409).json({ message: "A lista de materiais já virou cotação." });
+      return;
+    }
+    const [exec] = await db
+      .select({ projectId: servicesTable.projectId })
+      .from(servicesTable)
+      .where(eq(servicesTable.id, chain.executionServiceId));
+    if (!exec?.projectId) {
+      res.status(409).json({ message: "O serviço de execução não tem projeto vinculado." });
+      return;
+    }
+    const [supplier] = await db.select().from(suppliersTable).where(eq(suppliersTable.id, parsed.data.supplierId));
+    if (!supplier) {
+      res.status(400).json({ message: "Fornecedor não encontrado" });
+      return;
+    }
+    const effectiveBefore = await snapshotEffectiveCategories(exec.projectId);
+    const [row] = await db
+      .insert(projectPurchasesTable)
+      .values({
+        projectId: exec.projectId,
+        supplierId: supplier.id,
+        categoria: supplier.tipo,
+        descricao: `Materiais da visita técnica: ${formatMaterialList(chain.items)}`.slice(0, 2000),
+        status: "cotacao",
+        valorCotacao: parsed.data.valorCotacao ?? null,
+        serviceId: chain.executionServiceId,
+        entregaTipo: parsed.data.entregaTipo ?? "entrega",
+      })
+      .returning();
+    await recomputeProjectCosts(exec.projectId, [supplier.tipo], effectiveBefore);
+    res.status(201).json({ ...row, supplierName: supplier.name });
+  } catch (err) {
+    req.log.error({ err }, "Failed to create quotation from visit materials");
     res.status(500).json({ message: "Internal server error" });
   }
 });

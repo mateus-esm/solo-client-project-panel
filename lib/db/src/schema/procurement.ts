@@ -62,6 +62,9 @@ export const projectPurchasesTable = pgTable(
     dataRecebimento: text("data_recebimento"),
     recebidoPor: text("recebido_por"),
     observacoes: text("observacoes"),
+    /** Serviço de execução cujo material esta compra atende (Visita Técnica). */
+    serviceId: integer("service_id"),
+    entregaTipo: text("entrega_tipo").notNull().default("entrega"), // entrega | retirada
     supplierNotifiedAt: timestamp("supplier_notified_at"),
     supplierQuoteRequestedAt: timestamp("supplier_quote_requested_at"),
     createdAt: timestamp("created_at").defaultNow().notNull(),
@@ -70,7 +73,7 @@ export const projectPurchasesTable = pgTable(
 );
 
 export const insertPurchaseSchema = createInsertSchema(projectPurchasesTable)
-  .omit({ id: true, createdAt: true, projectId: true, categoria: true })
-  .extend({ status: z.enum(PURCHASE_STATUS).optional() });
+  .omit({ id: true, createdAt: true, projectId: true, categoria: true, serviceId: true })
+  .extend({ entregaTipo: z.enum(["entrega", "retirada"]).optional(), status: z.enum(PURCHASE_STATUS).optional() });
 export type InsertPurchase = z.infer<typeof insertPurchaseSchema>;
 export type Purchase = typeof projectPurchasesTable.$inferSelect;
