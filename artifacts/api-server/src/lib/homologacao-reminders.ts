@@ -344,10 +344,15 @@ export async function retryFailedHomologacaoDetailsReminder(
       settings.intervalHours,
     )
   ) {
-    const retryAt = process.missingDetailsReminderNextAt
-      ?? (process.missingDetailsReminderLastAttemptAt
+    const retryAtCandidates = [
+      process.missingDetailsReminderNextAt,
+      process.missingDetailsReminderLastAttemptAt
         ? new Date(process.missingDetailsReminderLastAttemptAt.getTime() + settings.intervalHours * 60 * 60 * 1000)
-        : undefined);
+        : null,
+    ].filter((value): value is Date => value !== null);
+    const retryAt = retryAtCandidates.length
+      ? new Date(Math.max(...retryAtCandidates.map((value) => value.getTime())))
+      : undefined;
     return {
       ok: false,
       reason: "cooldown",

@@ -37,6 +37,7 @@ export function ProcessoFicha({
   const fileInput = useRef<HTMLInputElement>(null);
   const hashNavigated = useRef(false);
   const [uploading, setUploading] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const [intervalDraft, setIntervalDraft] = useState("");
   const [startTimeDraft, setStartTimeDraft] = useState("09:00");
   const [endTimeDraft, setEndTimeDraft] = useState("17:00");
@@ -66,6 +67,11 @@ export function ProcessoFicha({
     setTimeZoneDraft(reminderSettings.timeZone);
     setAllowedDaysDraft(reminderSettings.allowedDays);
   }, [reminderSettings]);
+  useEffect(() => {
+    if (!isAdminView || processo?.reminder?.lastStatus !== "falhou") return;
+    const timer = window.setInterval(() => setNowMs(Date.now()), 1_000);
+    return () => window.clearInterval(timer);
+  }, [isAdminView, processo?.reminder?.lastStatus]);
   useEffect(() => {
     if (hashNavigated.current || isLoading || !processo || !window.location.hash) return;
     const targetId = decodeURIComponent(window.location.hash.slice(1));
@@ -190,6 +196,24 @@ export function ProcessoFicha({
   const reminder = merged.reminder;
   const formatTimestamp = (value?: string | null) =>
     value ? new Date(value).toLocaleString("pt-BR") : "—";
+  const retryAtCandidates = [
+    reminder?.nextAt ? Date.parse(reminder.nextAt) : Number.NaN,
+    reminder?.lastAttemptAt && reminderSettings
+      ? Date.parse(reminder.lastAttemptAt) + reminderSettings.intervalHours * 60 * 60 * 1_000
+      : Number.NaN,
+  ].filter(Number.isFinite);
+  const retryAtMs = retryAtCandidates.length ? Math.max(...retryAtCandidates) : null;
+  const retryCooldownMs = retryAtMs === null ? 0 : Math.max(0, retryAtMs - nowMs);
+  const retryCoolingDown = retryCooldownMs > 0;
+  const formatCountdown = (milliseconds: number) => {
+    const totalSeconds = Math.ceil(milliseconds / 1_000);
+    const days = Math.floor(totalSeconds / 86_400);
+    const hours = Math.floor((totalSeconds % 86_400) / 3_600);
+    const minutes = Math.floor((totalSeconds % 3_600) / 60);
+    const seconds = totalSeconds % 60;
+    const time = [hours, minutes, seconds].map((part) => String(part).padStart(2, "0")).join(":");
+    return days ? `${days}d ${time}` : time;
+  };
 
   return (
     <div className="bg-card border border-white/5 rounded-3xl p-6">
@@ -237,15 +261,24 @@ export function ProcessoFicha({
                 <p className="mt-2 text-xs text-destructive" data-testid={`text-reminder-error-${projectId}`}>
                   Motivo da falha: {reminder.lastError || "Não há detalhe registrado para esta tentativa."}
                 </p>
+                {retryCoolingDown && retryAtMs !== null && (
+                  <p className="mt-2 text-xs text-muted-foreground" data-testid={`text-reminder-retry-availability-${projectId}`}>
+                    Nova tentativa disponível em {formatTimestamp(new Date(retryAtMs).toISOString())} (em {formatCountdown(retryCooldownMs)}).
+                  </p>
+                )}
                 <button
                   type="button"
                   onClick={() => retryReminder.mutate()}
-                  disabled={retryReminder.isPending}
+                  disabled={retryReminder.isPending || retryCoolingDown}
                   className="mt-3 inline-flex items-center gap-2 rounded-xl border border-primary/30 px-3 py-2 text-xs text-primary hover:bg-primary/10 disabled:opacity-50"
                   data-testid={`button-retry-reminder-${projectId}`}
                 >
                   <RotateCw className={`h-3.5 w-3.5 ${retryReminder.isPending ? "animate-spin" : ""}`} />
-                  {retryReminder.isPending ? "Tentando…" : "Tentar novamente"}
+                  {retryReminder.isPending
+                    ? "Tentando…"
+                    : retryCoolingDown
+                      ? `Disponível em ${formatCountdown(retryCooldownMs)}`
+                      : "Tentar novamente"}
                 </button>
               </>
             )}
