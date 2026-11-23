@@ -116,6 +116,11 @@ export default function HomologacaoProjectsPage() {
                           </span>
                         )}
                       </div>
+                      {p.nextRequiredAction && (
+                        <p className="text-xs text-amber-400 mt-2" data-testid={`status-missing-detail-${p.id}`}>
+                          Próxima ação: preencher {p.nextRequiredAction}
+                        </p>
+                      )}
                     </div>
                     <div className="flex items-center gap-3 shrink-0">
                       <span className="text-xs bg-primary/10 text-primary px-2.5 py-1 rounded-full">

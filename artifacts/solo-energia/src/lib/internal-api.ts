@@ -199,6 +199,8 @@ export interface InternalProject {
   indicadoPor: string | null;
   indicadoPorTelefone: string | null;
   clientIntakeStatus?: "draft" | "submitted" | null;
+  missingDetails?: Array<{ field: string; label: string; anchor: string }>;
+  nextRequiredAction?: string | null;
   createdAt: string;
 }
 

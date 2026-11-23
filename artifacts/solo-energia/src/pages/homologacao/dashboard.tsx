@@ -11,6 +11,7 @@ import {
   ChevronRight,
   Zap,
   MapPin,
+  AlertCircle as MissingDetailsIcon,
 } from "lucide-react";
 import { HomologacaoLayout } from "@/components/homologacao-layout";
 import { homologacaoGet, type DashboardData, KANBAN_LABELS } from "@/lib/homologacao-api";
@@ -101,6 +102,28 @@ export default function HomologacaoDashboardPage() {
           </div>
 
           <div className="grid md:grid-cols-2 gap-5">
+            {data.projectsNeedingDetails.length > 0 && (
+              <div className="md:col-span-2 bg-card border border-amber-400/20 rounded-3xl p-6" data-testid="panel-projects-needing-details">
+                <h2 className="text-sm font-medium text-foreground flex items-center gap-2 mb-4">
+                  <MissingDetailsIcon className="w-4 h-4 text-amber-400" /> Dados obrigatórios pendentes
+                </h2>
+                <div className="space-y-2">
+                  {data.projectsNeedingDetails.map((project) => (
+                    <Link
+                      key={project.id}
+                      href={`/homologacao/projetos/${project.id}#${project.missingDetails[0]?.anchor ?? "processo-ucNumero"}`}
+                      className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1 bg-background/50 rounded-xl px-4 py-3 hover:bg-background/80 transition-colors"
+                      data-testid={`link-missing-details-${project.id}`}
+                    >
+                      <span className="text-sm text-foreground">{project.clientName}</span>
+                      <span className="text-xs text-amber-400">
+                        Próxima ação: {project.nextRequiredAction} · faltam: {project.missingDetails.map((detail) => detail.label).join(", ")}
+                      </span>
+                    </Link>
+                  ))}
+                </div>
+              </div>
+            )}
             <div className="bg-card border border-white/5 rounded-3xl p-6">
               <h2 className="text-sm font-medium text-foreground flex items-center gap-2 mb-4">
                 <Calendar className="w-4 h-4 text-primary" /> Próximos prazos
@@ -154,6 +177,11 @@ export default function HomologacaoDashboardPage() {
                               <MapPin className="w-3 h-3" /> {p.city}/{p.state}
                             </span>
                           </p>
+                          {p.nextRequiredAction && (
+                            <p className="text-xs text-amber-400 mt-1">
+                              Próxima ação: preencher {p.nextRequiredAction}
+                            </p>
+                          )}
                         </div>
                         <div className="flex items-center gap-2 shrink-0">
                           <span className="text-xs bg-primary/10 text-primary px-2 py-0.5 rounded-full">

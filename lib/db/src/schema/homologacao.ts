@@ -56,6 +56,11 @@ export const homologacaoProcessosTable = pgTable("homologacao_processos", {
   artPaga: boolean("art_paga").notNull().default(false),
   artNfUrl: text("art_nf_url"),
   artNfObjectPath: text("art_nf_object_path"),
+  missingDetailsReminderTechnicianId: integer("missing_details_reminder_technician_id"),
+  missingDetailsReminderLastAttemptAt: timestamp("missing_details_reminder_last_attempt_at"),
+  missingDetailsReminderLastSentAt: timestamp("missing_details_reminder_last_sent_at"),
+  missingDetailsReminderNextAt: timestamp("missing_details_reminder_next_at"),
+  missingDetailsReminderLastStatus: text("missing_details_reminder_last_status"),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
@@ -65,6 +70,12 @@ export const insertHomologacaoProcessoSchema = createInsertSchema(
 ).omit({ id: true, createdAt: true, updatedAt: true });
 export type InsertHomologacaoProcesso = z.infer<typeof insertHomologacaoProcessoSchema>;
 export type HomologacaoProcesso = typeof homologacaoProcessosTable.$inferSelect;
+
+export const homologacaoReminderSettingsTable = pgTable("homologacao_reminder_settings", {
+  id: integer("id").primaryKey().default(1),
+  intervalHours: integer("interval_hours").notNull().default(24),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
 
 export const homologacaoSessionsTable = pgTable("homologacao_sessions", {
   id: serial("id").primaryKey(),

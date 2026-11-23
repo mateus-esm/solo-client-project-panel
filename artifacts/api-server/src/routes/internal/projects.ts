@@ -38,6 +38,10 @@ import {
 } from "../../lib/messaging";
 import { ensureClientIntakeDocuments } from "../../lib/client-intake";
 import {
+  getHomologacaoReminderSettings,
+  updateHomologacaoReminderInterval,
+} from "../../lib/homologacao-reminders";
+import {
   homologacaoAprovada,
   comprasGateError,
   STAGES_REQUIRING_HOMOLOGACAO,
@@ -460,6 +464,33 @@ router.patch("/projects/:id", async (req, res) => {
 
 // --- Ficha do processo Enel (homologação) ---
 
+const homologacaoReminderIntervalSchema = z.object({
+  intervalHours: z.number().int().min(1).max(168),
+});
+
+router.get("/homologacao/reminder-settings", async (_req, res) => {
+  try {
+    res.json(await getHomologacaoReminderSettings());
+  } catch (err) {
+    logger.error({ err }, "Failed to load homologacao reminder settings");
+    res.status(500).json({ message: "Internal server error" });
+  }
+});
+
+router.patch("/homologacao/reminder-settings", async (req, res) => {
+  const parsed = homologacaoReminderIntervalSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ message: "Intervalo inválido", errors: parsed.error.issues });
+    return;
+  }
+  try {
+    res.json(await updateHomologacaoReminderInterval(parsed.data.intervalHours));
+  } catch (err) {
+    logger.error({ err }, "Failed to update homologacao reminder settings");
+    res.status(500).json({ message: "Internal server error" });
+  }
+});
+
 router.get("/projects/:id/processo", async (req, res) => {
   try {
     const id = parseInt(req.params.id, 10);
@@ -468,7 +499,19 @@ router.get("/projects/:id/processo", async (req, res) => {
       res.status(404).json({ message: "Projeto não encontrado" });
       return;
     }
-    res.json(await getOrCreateProcesso(id));
+    const processo = await getOrCreateProcesso(id);
+    res.json({
+      ...processo,
+      reminder: processo
+        ? {
+            technicianId: processo.missingDetailsReminderTechnicianId,
+            lastAttemptAt: processo.missingDetailsReminderLastAttemptAt,
+            lastSentAt: processo.missingDetailsReminderLastSentAt,
+            nextAt: processo.missingDetailsReminderNextAt,
+            lastStatus: processo.missingDetailsReminderLastStatus,
+          }
+        : null,
+    });
   } catch (err) {
     req.log.error({ err }, "Failed to get processo (internal)");
     res.status(500).json({ message: "Internal server error" });

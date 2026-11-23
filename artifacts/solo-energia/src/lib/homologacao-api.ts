@@ -44,6 +44,14 @@ export interface Processo {
   datasPrevistas: Record<string, string> | null;
   artPaga: boolean;
   artNfUrl: string | null;
+  missingDetails?: Array<{ field: string; label: string; anchor: string }>;
+  reminder?: {
+    technicianId: number | null;
+    lastAttemptAt: string | null;
+    lastSentAt: string | null;
+    nextAt: string | null;
+    lastStatus: string | null;
+  };
   updatedAt: string;
 }
 
@@ -66,6 +74,12 @@ export interface DashboardData {
     concluidos: number;
     artPendentes: number;
   };
+  projectsNeedingDetails: Array<{
+    id: number;
+    clientName: string;
+    missingDetails: Array<{ field: string; label: string; anchor: string }>;
+    nextRequiredAction: string;
+  }>;
   upcomingDeadlines: { projectId: number; clientName: string; label: string; date: string }[];
   recentProjects: {
     id: number;
@@ -74,6 +88,8 @@ export interface DashboardData {
     city: string;
     state: string;
     systemPower: number;
+    missingDetails: Array<{ field: string; label: string; anchor: string }>;
+    nextRequiredAction: string | null;
   }[];
 }
 

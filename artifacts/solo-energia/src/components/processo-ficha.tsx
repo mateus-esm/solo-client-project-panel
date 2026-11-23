@@ -1,6 +1,6 @@
-import { useState, useRef } from "react";
+import { useState, useRef, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { FileCheck2, Loader2, Upload, ExternalLink } from "lucide-react";
+import { FileCheck2, Loader2, Upload, ExternalLink, AlertCircle, CheckCircle2 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import {
   KANBAN_STAGES,
@@ -30,13 +30,34 @@ export function ProcessoFicha({
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const queryKey = ["processo", basePath, projectId];
+  const isAdminView = basePath.startsWith("/internal/");
+  const reminderSettingsKey = ["homologacao-reminder-settings"];
   const fileInput = useRef<HTMLInputElement>(null);
+  const hashNavigated = useRef(false);
   const [uploading, setUploading] = useState(false);
+  const [intervalDraft, setIntervalDraft] = useState("");
 
   const { data: processo, isLoading } = useQuery<Processo>({
     queryKey,
     queryFn: () => homologacaoGet<Processo>(basePath),
   });
+  const { data: reminderSettings } = useQuery<{ intervalHours: number }>({
+    queryKey: reminderSettingsKey,
+    queryFn: () => homologacaoGet<{ intervalHours: number }>("/internal/homologacao/reminder-settings"),
+    enabled: isAdminView,
+  });
+  useEffect(() => {
+    if (reminderSettings) setIntervalDraft(String(reminderSettings.intervalHours));
+  }, [reminderSettings]);
+  useEffect(() => {
+    if (hashNavigated.current || isLoading || !processo || !window.location.hash) return;
+    const targetId = decodeURIComponent(window.location.hash.slice(1));
+    const target = document.getElementById(targetId);
+    if (target) {
+      hashNavigated.current = true;
+      target.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  }, [isLoading, processo]);
 
   const [draft, setDraft] = useState<Partial<Processo> | null>(null);
   const merged = { ...(processo ?? {}), ...(draft ?? {}) } as Processo;
@@ -47,6 +68,18 @@ export function ProcessoFicha({
       queryClient.setQueryData(queryKey, data);
       setDraft(null);
       toast({ title: "Ficha atualizada" });
+    },
+    onError: (err: Error) =>
+      toast({ title: "Erro", description: err.message, variant: "destructive" }),
+  });
+  const saveReminderSettings = useMutation({
+    mutationFn: () =>
+      homologacaoPatch<{ intervalHours: number }>("/internal/homologacao/reminder-settings", {
+        intervalHours: Number(intervalDraft),
+      }),
+    onSuccess: (settings) => {
+      queryClient.setQueryData(reminderSettingsKey, settings);
+      toast({ title: "Intervalo de lembretes salvo" });
     },
     onError: (err: Error) =>
       toast({ title: "Erro", description: err.message, variant: "destructive" }),
@@ -102,12 +135,86 @@ export function ProcessoFicha({
   const links = (merged.linksEnel ?? "")
     .split(/\s+/)
     .filter((l) => l.startsWith("http"));
+  const missingDetails = merged.missingDetails ?? [];
+  const reminder = merged.reminder;
+  const formatTimestamp = (value?: string | null) =>
+    value ? new Date(value).toLocaleString("pt-BR") : "—";
 
   return (
     <div className="bg-card border border-white/5 rounded-3xl p-6">
       <h2 className="text-sm font-medium text-foreground flex items-center gap-2 mb-4">
         <FileCheck2 className="w-4 h-4 text-primary" /> Ficha do Processo — Enel
       </h2>
+
+      {missingDetails.length > 0 ? (
+        <div className="mb-5 rounded-2xl border border-amber-400/25 bg-amber-400/5 p-4" data-testid={`status-missing-required-details-${projectId}`}>
+          <p className="text-sm font-medium text-amber-300 flex items-center gap-2">
+            <AlertCircle className="w-4 h-4" /> Próxima ação: preencher {missingDetails[0].label}
+          </p>
+          <p className="text-xs text-muted-foreground mt-1">
+            Faltam {missingDetails.length} dado(s) obrigatório(s). Links, e-mail, datas e ART são opcionais.
+          </p>
+          <ul className="mt-3 space-y-1">
+            {missingDetails.map((detail) => (
+              <li key={detail.field}>
+                <a href={`#${detail.anchor}`} className="text-sm text-amber-300 hover:underline" data-testid={`link-missing-field-${detail.field}`}>
+                  Preencher {detail.label}
+                </a>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : (
+        <div className="mb-5 rounded-2xl border border-green-500/20 bg-green-500/5 p-4 text-sm text-green-300 flex items-center gap-2" data-testid={`status-required-details-complete-${projectId}`}>
+          <CheckCircle2 className="w-4 h-4" /> Dados obrigatórios preenchidos.
+        </div>
+      )}
+
+      {isAdminView && (
+        <div className="mb-5 grid gap-3 md:grid-cols-2 rounded-2xl bg-background/50 p-4" data-testid={`panel-reminder-admin-${projectId}`}>
+          <div>
+            <p className="text-xs font-medium text-foreground">Lembrete automático ao técnico</p>
+            <p className="text-xs text-muted-foreground mt-1">
+              Último status: {reminder?.lastStatus === "enviado" ? "Enviado" : reminder?.lastStatus === "falhou" ? "Falhou" : reminder?.lastStatus === "enviando" ? "Em andamento" : reminder?.lastStatus === "agendado" ? "Agendado" : reminder?.lastStatus === "concluido" ? "Encerrado — dados completos" : reminder?.lastStatus === "cancelado" ? "Cancelado — técnico não atribuído" : "Nenhuma tentativa"}
+              {reminder?.lastSentAt ? ` · enviado em ${formatTimestamp(reminder.lastSentAt)}` : ""}
+            </p>
+            <p className="text-xs text-muted-foreground mt-1">
+              Próximo lembrete: {formatTimestamp(reminder?.nextAt)}
+            </p>
+          </div>
+          <form
+            className="flex items-end gap-2"
+            onSubmit={(event) => {
+              event.preventDefault();
+              saveReminderSettings.mutate();
+            }}
+          >
+            <div className="flex-1">
+              <label htmlFor={`reminder-interval-${projectId}`} className={labelCls}>Intervalo (horas, de 1 a 168)</label>
+              <input
+                id={`reminder-interval-${projectId}`}
+                type="number"
+                min={1}
+                max={168}
+                step={1}
+                required
+                value={intervalDraft}
+                onChange={(event) => setIntervalDraft(event.target.value)}
+                className={inputCls}
+                data-testid={`input-reminder-interval-${projectId}`}
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={saveReminderSettings.isPending || !intervalDraft || Number(intervalDraft) < 1 || Number(intervalDraft) > 168}
+              className="rounded-xl bg-primary px-3 py-2 text-xs text-primary-foreground disabled:opacity-50"
+              data-testid={`button-save-reminder-interval-${projectId}`}
+            >
+              {saveReminderSettings.isPending ? "Salvando…" : "Salvar"}
+            </button>
+          </form>
+        </div>
+      )}
 
       <div className="grid md:grid-cols-2 gap-4">
         <div>
@@ -126,23 +233,27 @@ export function ProcessoFicha({
           </select>
         </div>
         <div>
-          <label className={labelCls}>Nº do cliente (UC)</label>
+          <label htmlFor="processo-ucNumero" className={labelCls}>Nº do cliente (UC) · obrigatório</label>
           <input
+            id="processo-ucNumero"
             className={inputCls}
             value={merged.ucNumero ?? ""}
             onChange={(e) => setDraft((d) => ({ ...d, ucNumero: e.target.value }))}
             onBlur={() => draft?.ucNumero !== undefined && saveField("ucNumero")}
             placeholder="Unidade consumidora"
+            data-testid={`input-uc-numero-${projectId}`}
           />
         </div>
         <div>
-          <label className={labelCls}>Nº de solicitação</label>
+          <label htmlFor="processo-numeroSolicitacao" className={labelCls}>Nº de solicitação · obrigatório</label>
           <input
+            id="processo-numeroSolicitacao"
             className={inputCls}
             value={merged.numeroSolicitacao ?? ""}
             onChange={(e) => setDraft((d) => ({ ...d, numeroSolicitacao: e.target.value }))}
             onBlur={() => draft?.numeroSolicitacao !== undefined && saveField("numeroSolicitacao")}
             placeholder="Protocolo na Enel"
+            data-testid={`input-numero-solicitacao-${projectId}`}
           />
         </div>
         <div>

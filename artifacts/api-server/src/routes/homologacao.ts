@@ -16,7 +16,7 @@ import {
   defaultSubStage,
   type PipelineStage,
 } from "@workspace/db/schema";
-import { eq, asc, inArray } from "drizzle-orm";
+import { eq, asc, inArray, sql } from "drizzle-orm";
 import { z } from "zod/v4";
 import { ObjectStorageService } from "../lib/objectStorage";
 import {
@@ -30,6 +30,7 @@ import {
 } from "../lib/homologacaoAuth";
 import { stepCompletionPercent } from "../lib/jestor";
 import { ensureClientIntakeDocuments } from "../lib/client-intake";
+import { missingHomologacaoDetails } from "../lib/homologacao-details";
 import {
   homologacaoAprovada,
   comprasGateError,
@@ -325,7 +326,29 @@ router.get("/homologacao/dashboard", requireHomologacao, async (req: Authenticat
         artPendentes: processos.filter((p) => !p.artPaga).length,
       },
       upcomingDeadlines: deadlines.slice(0, 8),
-      recentProjects: active.slice(0, 6),
+      recentProjects: active.slice(0, 6).map((project) => {
+        const missingDetails = missingHomologacaoDetails(
+          procByProject.get(project.id) ?? { ucNumero: null, numeroSolicitacao: null },
+        );
+        return {
+          ...project,
+          missingDetails,
+          nextRequiredAction: missingDetails[0]?.label ?? null,
+        };
+      }),
+      projectsNeedingDetails: active.flatMap((project) => {
+        const missingDetails = missingHomologacaoDetails(
+          procByProject.get(project.id) ?? { ucNumero: null, numeroSolicitacao: null },
+        );
+        return missingDetails.length
+          ? [{
+              id: project.id,
+              clientName: project.clientName,
+              missingDetails,
+              nextRequiredAction: missingDetails[0].label,
+            }]
+          : [];
+      }),
     });
   } catch (err) {
     req.log.error({ err }, "Failed to build homologacao dashboard");
@@ -407,7 +430,13 @@ router.get("/homologacao/projects/:id/processo", requireHomologacao, async (req:
       res.status(404).json({ message: "Projeto não encontrado" });
       return;
     }
-    res.json(await getOrCreateProcesso(id));
+    const processo = await getOrCreateProcesso(id);
+    res.json({
+      ...(processo ?? {}),
+      missingDetails: missingHomologacaoDetails(
+        processo ?? { ucNumero: null, numeroSolicitacao: null },
+      ),
+    });
   } catch (err) {
     req.log.error({ err }, "Failed to get processo");
     res.status(500).json({ message: "Internal server error" });
@@ -431,7 +460,30 @@ router.patch("/homologacao/projects/:id/processo", requireHomologacao, async (re
       res.status(404).json({ message: "Projeto não encontrado" });
       return;
     }
-    res.json(await patchProcesso(id, parsed.data));
+    let processo = await patchProcesso(id, parsed.data);
+    if (processo && missingHomologacaoDetails(processo).length === 0) {
+      const [updated] = await db
+        .update(homologacaoProcessosTable)
+        .set({
+          missingDetailsReminderTechnicianId: null,
+          missingDetailsReminderNextAt: null,
+          missingDetailsReminderLastStatus: sql`CASE
+            WHEN ${homologacaoProcessosTable.missingDetailsReminderLastStatus} = 'agendado'
+            THEN 'concluido'
+            ELSE ${homologacaoProcessosTable.missingDetailsReminderLastStatus}
+          END`,
+          updatedAt: new Date(),
+        })
+        .where(eq(homologacaoProcessosTable.projectId, id))
+        .returning();
+      processo = updated ?? processo;
+    }
+    res.json({
+      ...(processo ?? {}),
+      missingDetails: missingHomologacaoDetails(
+        processo ?? { ucNumero: null, numeroSolicitacao: null },
+      ),
+    });
   } catch (err) {
     req.log.error({ err }, "Failed to patch processo");
     res.status(500).json({ message: "Internal server error" });
@@ -500,7 +552,20 @@ router.get("/homologacao/projects", requireHomologacao, async (req: Authenticate
       .from(projectsTable)
         .where(assignedProjectWhere(req.technician!.id))
       .orderBy(asc(projectsTable.id));
-    res.json(projects);
+    const ids = projects.map((project) => project.id);
+    const processos = ids.length
+      ? await db
+          .select()
+          .from(homologacaoProcessosTable)
+          .where(inArray(homologacaoProcessosTable.projectId, ids))
+      : [];
+    const procByProject = new Map(processos.map((processo) => [processo.projectId, processo]));
+    res.json(projects.map((project) => {
+      const missingDetails = missingHomologacaoDetails(
+        procByProject.get(project.id) ?? { ucNumero: null, numeroSolicitacao: null },
+      );
+      return { ...project, missingDetails, nextRequiredAction: missingDetails[0]?.label ?? null };
+    }));
   } catch (err) {
     req.log.error({ err }, "Failed to list homologacao projects");
     res.status(500).json({ message: "Internal server error" });
