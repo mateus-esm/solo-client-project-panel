@@ -40,6 +40,7 @@ import {
   sendMessageEmail,
 } from "../../lib/messaging";
 import { ensureClientIntakeDocuments } from "../../lib/client-intake";
+import { sendClientIntakeInvitationEmails } from "../../lib/client-intake-invitation";
 import {
   getHomologacaoReminderSettings,
   retryFailedHomologacaoDetailsReminder,
@@ -344,17 +345,11 @@ router.post("/projects/:id/client-intake/invite", async (req, res) => {
           .map((email) => email.trim())
           .filter(Boolean)),
       ];
-      if (recipients.length === 0) {
-        failed.push("email: nenhum destinatário cadastrado");
-      }
-      const results = await Promise.all(
-        recipients.map((email) => sendMessageEmail(email, project.clientName, title, customMessage || body)),
+      const emailResult = await sendClientIntakeInvitationEmails(recipients, (email) =>
+        sendMessageEmail(email, project.clientName, title, customMessage || body),
       );
-      const successful = results.filter((result) => result.ok).length;
-      if (successful) sent.push(`email (${successful}/${recipients.length})`);
-      results.forEach((result, index) => {
-        if (!result.ok) failed.push(`email ${recipients[index]}: ${result.error}`);
-      });
+      if (emailResult.sent) sent.push(emailResult.sent);
+      failed.push(...emailResult.failed);
     }
 
     res.json({ ok: true, sent, failed: failed.length ? failed : undefined, url: intakeUrl });

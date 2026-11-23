@@ -55,6 +55,7 @@ import {
   sendText,
 } from "../../lib/whatsmiau";
 import { getClientIntakeUrl } from "../../lib/messaging";
+import { isAllowedClientIntakeDestination } from "../../lib/client-intake-invitation";
 
 const router: IRouter = Router();
 const objectStorage = new ObjectStorageService();
@@ -535,7 +536,7 @@ router.post("/whatsapp/:projectId/enviar", async (req, res) => {
       return;
     }
     const kind = kindParsed.data;
-    if (templateCode === "PRJ-01" && kind !== "cliente") {
+    if (templateCode === "PRJ-01" && !isAllowedClientIntakeDestination(tipo, kind)) {
       res.status(400).json({ message: "O formulário só pode ser enviado ao cliente ou ao grupo do cliente" });
       return;
     }

@@ -1,5 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildClientIntakeInviteText, getClientIntakeUrl } from "../messaging";
+import {
+  isAllowedClientIntakeDestination,
+  sendClientIntakeInvitationEmails,
+} from "../client-intake-invitation";
 import { NOTIFICATION_TEMPLATES } from "../whatsapp-templates";
 
 afterEach(() => {
@@ -32,5 +36,52 @@ describe("client intake invitations", () => {
 
     expect(template?.vars.find(({ key }) => key === "linkFormulario")?.auto).toBe("linkFormulario");
     expect(template?.body).toContain("{{linkFormulario}}");
+  });
+
+  describe("PRJ-01 destinations", () => {
+    it.each([
+      ["privado", "cliente"],
+      ["grupo", "cliente"],
+    ])("allows %s:%s", (tipo, kind) => {
+      expect(isAllowedClientIntakeDestination(tipo, kind)).toBe(true);
+    });
+
+    it.each([
+      ["privado", "instalacao"],
+      ["grupo", "instalacao"],
+      ["privado", "homologacao"],
+      ["grupo", "homologacao"],
+      ["outro", "cliente"],
+    ])("rejects %s:%s", (tipo, kind) => {
+      expect(isAllowedClientIntakeDestination(tipo, kind)).toBe(false);
+    });
+  });
+
+  describe("email delivery results", () => {
+    it("reports successful and failed recipients in a mixed result", async () => {
+      const send = vi.fn(async (recipient: string) =>
+        recipient === "cliente@example.com" ? { ok: true as const } : { ok: false as const, error: "mailbox unavailable" },
+      );
+
+      await expect(
+        sendClientIntakeInvitationEmails(
+          ["cliente@example.com", "acesso@example.com"],
+          send,
+        ),
+      ).resolves.toEqual({
+        sent: "email (1/2)",
+        failed: ["email acesso@example.com: mailbox unavailable"],
+      });
+      expect(send).toHaveBeenCalledTimes(2);
+    });
+
+    it("reports when no recipients are configured without trying to send", async () => {
+      const send = vi.fn();
+
+      await expect(sendClientIntakeInvitationEmails([], send)).resolves.toEqual({
+        failed: ["email: nenhum destinatário cadastrado"],
+      });
+      expect(send).not.toHaveBeenCalled();
+    });
   });
 });
