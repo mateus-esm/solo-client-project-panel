@@ -15,7 +15,9 @@ import {
 } from "@/components/ui/dialog";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { useToast } from "@/hooks/use-toast";
-import { api, type InstallerAccount, type TeamMember, type Technician } from "@/lib/internal-api";
+import { QualificationsSection, ScorecardBlock, GuidanceNote, PERIODS, useScorecards } from "@/components/team-qualifications";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { api, type TeamScorecard, type InstallerAccount, type TeamMember, type Technician } from "@/lib/internal-api";
 
 const QK = ["internal-installers"];
 
@@ -258,7 +260,7 @@ function MemberRow({ member }: { member: TeamMember }) {
   );
 }
 
-function TeamCard({ account }: { account: InstallerAccount }) {
+function TeamCard({ account, card }: { account: InstallerAccount; card?: TeamScorecard }) {
   const qc = useQueryClient();
   const { toast } = useToast();
   const [newMember, setNewMember] = useState("");
@@ -301,6 +303,8 @@ function TeamCard({ account }: { account: InstallerAccount }) {
         </div>
       </div>
 
+      <ScorecardBlock card={card} />
+
       <div className="border-t border-white/5 pt-2">
         <p className="text-xs uppercase tracking-wider text-muted-foreground mb-1">Membros</p>
         {account.members.length === 0 && <p className="text-xs text-muted-foreground py-2">Nenhum membro cadastrado.</p>}
@@ -313,6 +317,7 @@ function TeamCard({ account }: { account: InstallerAccount }) {
           </Button>
         </div>
       </div>
+      <QualificationsSection account={account} />
     </div>
   );
 }
@@ -476,6 +481,8 @@ function TechniciansSection() {
 }
 
 export default function EquipesPage() {
+  const [period, setPeriod] = useState("all");
+  const { data: scorecards } = useScorecards(period);
   const { data: accounts, isLoading } = useQuery<InstallerAccount[]>({
     queryKey: QK,
     queryFn: () => api.get<InstallerAccount[]>("/internal/installers"),
@@ -490,8 +497,17 @@ export default function EquipesPage() {
           </h1>
           <p className="text-sm text-muted-foreground">Empresas parceiras, membros e dados de pagamento</p>
         </div>
-        <NewTeamDialog />
+        <div className="flex items-center gap-2">
+          <Select value={period} onValueChange={setPeriod}>
+            <SelectTrigger className="w-44" data-testid="select-scorecard-period"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              {PERIODS.map((p) => <SelectItem key={p.value} value={p.value}>{p.label}</SelectItem>)}
+            </SelectContent>
+          </Select>
+          <NewTeamDialog />
+        </div>
       </div>
+      <div className="mb-4"><GuidanceNote /></div>
 
       {isLoading ? (
         <div className="space-y-3">{[1, 2].map((i) => <div key={i} className="h-40 bg-card rounded-2xl border border-white/5 animate-pulse" />)}</div>
@@ -501,7 +517,7 @@ export default function EquipesPage() {
         </div>
       ) : (
         <div className="grid md:grid-cols-2 gap-4">
-          {accounts!.map((a) => <TeamCard key={a.id} account={a} />)}
+          {accounts!.map((a) => <TeamCard key={a.id} account={a} card={scorecards?.find((c) => c.accountId === a.id)} />)}
         </div>
       )}
 

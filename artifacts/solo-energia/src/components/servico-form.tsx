@@ -31,6 +31,7 @@ import {
 import { Check, ChevronsUpDown } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { ExecutionSection } from "@/components/execution-section";
+import { QualificationWarning, QualityRatingSection } from "@/components/team-qualifications";
 import {
   api,
   SERVICE_TIPOS,
@@ -804,6 +805,12 @@ export function ServicoFormDialog({
                   ))}
                 </SelectContent>
               </Select>
+              {(() => {
+                const acc = (installers ?? []).find((a) => a.teamName === form.equipeExecucao);
+                return acc ? (
+                  <div className="mt-2"><QualificationWarning summary={acc.qualificationSummary} teamName={acc.teamName} /></div>
+                ) : null;
+              })()}
               {service?.equipeExecucao && (
                 <p className="mt-1 text-xs text-muted-foreground" data-testid="text-current-assigned-team">
                   Atribuição atual: {service.equipeExecucao}. A proposta não altera essa atribuição.
@@ -1071,6 +1078,7 @@ export function ServicoFormDialog({
               </div>
               <MembersPicker service={service} teamName={service.equipeExecucao ?? ""} />
               <ExecutionSection serviceId={service.id} />
+              {service.status === "Concluído" && <QualityRatingSection service={service} />}
               <div className="grid md:grid-cols-2 gap-3">
                 <FileSection service={service} kind="contrato_escopo" title="Contrato e Escopo (links)" />
                 <FileSection

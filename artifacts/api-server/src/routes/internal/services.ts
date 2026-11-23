@@ -6,6 +6,7 @@ import {
   serviceTeamMembersTable,
   installerTeamMembersTable,
   installerAccountsTable,
+  serviceQualityRatingsTable,
   insertServiceSchema,
   insertServiceFileSchema,
   type ServiceFile,
@@ -231,6 +232,72 @@ router.get("/services/:id", async (req, res) => {
   }
 });
 
+// ─── Nota de qualidade pós-serviço (administração) ────────────────────────────
+
+router.get("/services/:id/quality-rating", async (req, res) => {
+  try {
+    const id = parseInt(String(req.params.id), 10);
+    if (isNaN(id)) {
+      res.status(400).json({ message: "ID inválido" });
+      return;
+    }
+    const [row] = await db.select().from(serviceQualityRatingsTable).where(eq(serviceQualityRatingsTable.serviceId, id));
+    res.json(row ?? null);
+  } catch (err) {
+    req.log.error({ err }, "Failed to load quality rating");
+    res.status(500).json({ message: "Internal server error" });
+  }
+});
+
+const qualityRatingSchema = z.object({
+  rating: z.number().int().min(1).max(5),
+  notes: z.string().trim().max(2000).nullish(),
+});
+
+router.put("/services/:id/quality-rating", async (req, res) => {
+  try {
+    const id = parseInt(String(req.params.id), 10);
+    const parsed = qualityRatingSchema.safeParse(req.body);
+    if (isNaN(id) || !parsed.success) {
+      res.status(400).json({ message: "Informe uma nota de 1 a 5." });
+      return;
+    }
+    const [service] = await db.select().from(servicesTable).where(eq(servicesTable.id, id));
+    if (!service) {
+      res.status(404).json({ message: "Serviço não encontrado" });
+      return;
+    }
+    if (service.status !== "Concluído") {
+      res.status(409).json({ message: "A nota só pode ser registrada após a conclusão do serviço." });
+      return;
+    }
+    const teamCondition =
+      service.propostaStatus === "assinada" && service.propostaEquipeContaId
+        ? eq(installerAccountsTable.id, service.propostaEquipeContaId)
+        : service.equipeExecucao
+          ? eq(installerAccountsTable.teamName, service.equipeExecucao)
+          : undefined;
+    const [account] = teamCondition
+      ? await db.select({ id: installerAccountsTable.id }).from(installerAccountsTable).where(teamCondition).limit(1)
+      : [];
+    if (!account) {
+      res.status(400).json({ message: "O serviço não tem equipe cadastrada para receber a nota." });
+      return;
+    }
+    const now = new Date();
+    const values = { accountId: account.id, rating: parsed.data.rating, notes: parsed.data.notes ?? null, ratedBy: "admin" };
+    const [row] = await db
+      .insert(serviceQualityRatingsTable)
+      .values({ serviceId: id, ...values })
+      .onConflictDoUpdate({ target: serviceQualityRatingsTable.serviceId, set: { ...values, updatedAt: now } })
+      .returning();
+    res.json(row);
+  } catch (err) {
+    req.log.error({ err }, "Failed to save quality rating");
+    res.status(500).json({ message: "Internal server error" });
+  }
+});
+
 router.get("/services/:id/execution", async (req, res) => {
   try {
     const id = parseInt(String(req.params.id), 10);
@@ -329,6 +396,7 @@ router.delete("/services/:id", async (req, res) => {
     await db.transaction(async (tx) => {
       await tx.delete(serviceFilesTable).where(eq(serviceFilesTable.serviceId, id));
       await tx.delete(serviceTeamMembersTable).where(eq(serviceTeamMembersTable.serviceId, id));
+      await tx.delete(serviceQualityRatingsTable).where(eq(serviceQualityRatingsTable.serviceId, id));
       await tx.delete(servicesTable).where(eq(servicesTable.id, id));
     });
     res.status(204).end();

@@ -4,8 +4,13 @@ import {
   installerAccountsTable,
   installerSessionsTable,
   installerTeamMembersTable,
+  teamQualificationsTable,
+  servicesTable,
+  serviceQualityRatingsTable,
 } from "@workspace/db/schema";
-import { eq } from "drizzle-orm";
+import { eq, and } from "drizzle-orm";
+import { withStatus, summarizeQualifications, todaySaoPaulo } from "../../lib/qualifications";
+import { pendingChecklistItems } from "../../lib/execution";
 import { z } from "zod/v4";
 import multer from "multer";
 import { hashPassword, verifyPassword } from "../../lib/installerAuth";
@@ -52,9 +57,187 @@ router.get("/installers", async (req, res) => {
       list.push(m);
       byAccount.set(m.accountId, list);
     }
-    res.json(accounts.map((a) => ({ ...a, members: byAccount.get(a.id) ?? [] })));
+    const quals = await db.select().from(teamQualificationsTable);
+    const qualsByAccount = new Map<number, typeof quals>();
+    for (const q of quals) {
+      const list = qualsByAccount.get(q.accountId) ?? [];
+      list.push(q);
+      qualsByAccount.set(q.accountId, list);
+    }
+    const today = todaySaoPaulo();
+    res.json(
+      accounts.map((a) => {
+        const list = qualsByAccount.get(a.id) ?? [];
+        return {
+          ...a,
+          members: byAccount.get(a.id) ?? [],
+          qualifications: list.map((q) => withStatus(q, today)),
+          qualificationSummary: summarizeQualifications(list, today),
+        };
+      }),
+    );
   } catch (err) {
     req.log.error({ err }, "Failed to list installer accounts");
+    res.status(500).json({ message: "Internal server error" });
+  }
+});
+
+// ─── Qualificações (NR-10, NR-35...) ──────────────────────────────────────────
+
+const ymd = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+const qualificationSchema = z.object({
+  type: z.string().trim().min(1),
+  customName: z.string().trim().optional(),
+  number: z.string().trim().optional(),
+  issuedAt: ymd.optional(),
+  expiresAt: ymd.optional(),
+  memberId: z.coerce.number().int().optional(),
+});
+
+router.post("/installers/:id/qualifications", uploadSingle, async (req, res) => {
+  try {
+    const accountId = parseInt(String(req.params.id), 10);
+    if (isNaN(accountId)) {
+      res.status(400).json({ message: "ID inválido" });
+      return;
+    }
+    // Campos de formulário vazios chegam como "" — tratar como ausentes.
+    const body = Object.fromEntries(Object.entries(req.body ?? {}).filter(([, v]) => v !== ""));
+    const parsed = qualificationSchema.safeParse(body);
+    if (!parsed.success) {
+      res.status(400).json({ message: "Dados inválidos", errors: parsed.error.issues });
+      return;
+    }
+    const d = parsed.data;
+    if (d.type === "outro" && !d.customName) {
+      res.status(400).json({ message: "Informe o nome da qualificação." });
+      return;
+    }
+    if (d.issuedAt && d.expiresAt && d.expiresAt < d.issuedAt) {
+      res.status(400).json({ message: "A validade não pode ser anterior à emissão." });
+      return;
+    }
+    const [account] = await db
+      .select({ id: installerAccountsTable.id })
+      .from(installerAccountsTable)
+      .where(eq(installerAccountsTable.id, accountId));
+    if (!account) {
+      res.status(404).json({ message: "Conta não encontrada" });
+      return;
+    }
+    if (d.memberId !== undefined) {
+      const [member] = await db
+        .select({ id: installerTeamMembersTable.id })
+        .from(installerTeamMembersTable)
+        .where(and(eq(installerTeamMembersTable.id, d.memberId), eq(installerTeamMembersTable.accountId, accountId)));
+      if (!member) {
+        res.status(400).json({ message: "Membro não pertence a esta equipe." });
+        return;
+      }
+    }
+    let fileUrl: string | null = null;
+    let fileName: string | null = null;
+    if (req.file) {
+      if (!ALLOWED_IMAGE_TYPES.includes(req.file.mimetype)) {
+        res.status(400).json({ message: "Tipo não permitido. Use JPG, PNG ou PDF." });
+        return;
+      }
+      const uploadURL = await objectStorage.getObjectEntityUploadURL();
+      const objectPath = objectStorage.normalizeObjectEntityPath(uploadURL);
+      const gcsRes = await fetch(uploadURL, {
+        method: "PUT",
+        body: req.file.buffer,
+        headers: { "Content-Type": req.file.mimetype },
+      });
+      if (!gcsRes.ok) {
+        res.status(502).json({ message: "Falha ao enviar para o armazenamento" });
+        return;
+      }
+      fileUrl = `/api/storage${objectPath}`;
+      fileName = req.file.originalname;
+    }
+    const [row] = await db
+      .insert(teamQualificationsTable)
+      .values({
+        accountId,
+        memberId: d.memberId ?? null,
+        type: d.type,
+        customName: d.type === "outro" ? d.customName ?? null : null,
+        number: d.number ?? null,
+        issuedAt: d.issuedAt ?? null,
+        expiresAt: d.expiresAt ?? null,
+        fileUrl,
+        fileName,
+      })
+      .returning();
+    res.status(201).json(withStatus(row));
+  } catch (err) {
+    req.log.error({ err }, "Failed to create qualification");
+    res.status(500).json({ message: "Internal server error" });
+  }
+});
+
+router.delete("/installers/qualifications/:qid", async (req, res) => {
+  try {
+    const qid = parseInt(String(req.params.qid), 10);
+    if (isNaN(qid)) {
+      res.status(400).json({ message: "ID inválido" });
+      return;
+    }
+    await db.delete(teamQualificationsTable).where(eq(teamQualificationsTable.id, qid));
+    res.status(204).end();
+  } catch (err) {
+    req.log.error({ err }, "Failed to delete qualification");
+    res.status(500).json({ message: "Internal server error" });
+  }
+});
+
+// ─── Scorecard por equipe ─────────────────────────────────────────────────────
+// ?from=YYYY-MM-DD&to=YYYY-MM-DD filtra pela data de conclusão (término, ou última
+// atualização quando sem término). "Serviços com retorno" ainda não tem fonte de
+// dados (rastreio de retornos é outra entrega) e volta como null.
+
+router.get("/installers/scorecard", async (req, res) => {
+  try {
+    const from = typeof req.query.from === "string" && ymd.safeParse(req.query.from).success ? req.query.from : null;
+    const to = typeof req.query.to === "string" && ymd.safeParse(req.query.to).success ? req.query.to : null;
+    const accounts = await db
+      .select({ id: installerAccountsTable.id, teamName: installerAccountsTable.teamName })
+      .from(installerAccountsTable);
+    const services = await db.select().from(servicesTable);
+    const ratings = await db.select().from(serviceQualityRatingsTable);
+    const ratingByService = new Map(ratings.map((r) => [r.serviceId, r]));
+    const inPeriod = (d: Date) => {
+      const day = todaySaoPaulo(d);
+      return (!from || day >= from) && (!to || day <= to);
+    };
+    const result = [];
+    for (const a of accounts) {
+      const mine = services.filter(
+        (s) => s.propostaEquipeContaId === a.id && s.propostaStatus === "assinada"
+          ? true
+          : s.equipeExecucao === a.teamName,
+      );
+      const done = mine.filter((s) => s.status === "Concluído" && inPeriod(s.dataTermino ?? s.updatedAt));
+      const rated = done.map((s) => ratingByService.get(s.id)).filter((r): r is NonNullable<typeof r> => !!r);
+      const open = mine.filter((s) => s.status === "Agendado" || s.status === "Em Execução");
+      const pendencies = (await Promise.all(open.map((s) => pendingChecklistItems(s)))).reduce(
+        (sum, items) => sum + items.length,
+        0,
+      );
+      result.push({
+        accountId: a.id,
+        servicesExecuted: done.length,
+        ratedServices: rated.length,
+        averageQuality: rated.length ? Math.round((rated.reduce((s, r) => s + r.rating, 0) / rated.length) * 10) / 10 : null,
+        servicesWithReturn: null as number | null,
+        openPendencies: pendencies,
+        openServices: open.length,
+      });
+    }
+    res.json(result);
+  } catch (err) {
+    req.log.error({ err }, "Failed to compute team scorecard");
     res.status(500).json({ message: "Internal server error" });
   }
 });
@@ -228,6 +411,7 @@ router.delete("/installers/members/:memberId", async (req, res) => {
       res.status(400).json({ message: "ID inválido" });
       return;
     }
+    await db.delete(teamQualificationsTable).where(eq(teamQualificationsTable.memberId, memberId));
     await db.delete(installerTeamMembersTable).where(eq(installerTeamMembersTable.id, memberId));
     res.status(204).end();
   } catch (err) {
@@ -339,6 +523,7 @@ router.delete("/installers/:id", async (req, res) => {
     await db
       .delete(installerSessionsTable)
       .where(eq(installerSessionsTable.accountId, id));
+    await db.delete(teamQualificationsTable).where(eq(teamQualificationsTable.accountId, id));
     await db
       .delete(installerAccountsTable)
       .where(eq(installerAccountsTable.id, id));

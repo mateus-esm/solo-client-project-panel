@@ -253,6 +253,45 @@ export interface TeamMember {
   createdAt: string;
 }
 
+export type QualificationStatus = "valida" | "vencendo" | "vencida" | "sem_validade";
+
+export interface TeamQualification {
+  id: number;
+  accountId: number;
+  memberId: number | null;
+  type: string;
+  customName: string | null;
+  number: string | null;
+  issuedAt: string | null;
+  expiresAt: string | null;
+  fileUrl: string | null;
+  fileName: string | null;
+  status: QualificationStatus;
+}
+
+export interface QualificationSummary {
+  missingRequired: string[];
+  expired: number;
+  expiring: number;
+}
+
+export interface TeamScorecard {
+  accountId: number;
+  servicesExecuted: number;
+  ratedServices: number;
+  averageQuality: number | null;
+  servicesWithReturn: number | null;
+  openPendencies: number;
+  openServices: number;
+}
+
+export interface ServiceQualityRating {
+  id: number;
+  serviceId: number;
+  rating: number;
+  notes: string | null;
+}
+
 export interface InstallerAccount {
   id: number;
   name: string;
@@ -266,6 +305,8 @@ export interface InstallerAccount {
   formaPagamento: string | null;
   createdAt: string;
   members: TeamMember[];
+  qualifications: TeamQualification[];
+  qualificationSummary: QualificationSummary;
 }
 
 // ─── Fornecedores e compras ───────────────────────────────────────────────────
