@@ -13,8 +13,8 @@ import {
 import { eq, and, asc, ne } from "drizzle-orm";
 import { z } from "zod/v4";
 import { sendWhatsApp } from "../../lib/messaging";
-import { numero } from "../../lib/sales-payload";
 import { loadMaterialChain, formatMaterialList } from "../../lib/service-materials";
+import { supplierQuotePlantLines } from "../../lib/supplier-quote";
 
 const router: IRouter = Router();
 
@@ -30,19 +30,6 @@ function firstText(...values: unknown[]): string | null {
     if (typeof value === "number" && Number.isFinite(value)) return String(value);
   }
   return null;
-}
-
-function crmSystemQuote(salesPayload: unknown): number | null {
-  const data = asObject(asObject(salesPayload).data);
-  const contractFields = asObject(asObject(data.contract).campos);
-  const dealFields = asObject(data.campos);
-  const opportunity = asObject(data.oportunidade);
-  return (
-    numero(contractFields.sistema_valor) ??
-    numero(opportunity.sistema_valor) ??
-    numero(dealFields.sistema_valor) ??
-    numero(data.sistema_valor)
-  );
 }
 
 async function supplierOrderContext(purchaseId: number) {
@@ -62,19 +49,17 @@ async function supplierOrderContext(purchaseId: number) {
   const data = asObject(salesPayload.data);
   const contract = asObject(data.contract);
   const contractFields = asObject(contract.campos);
-  const opportunity = asObject(data.oportunidade);
-  const dealFields = asObject(data.campos);
   const client = purchase.client;
 
   const address = firstText(
+    plant?.enderecoInstalacao,
     contractFields.endereco_instalacao,
     [contractFields.endereco, contractFields.bairro].filter((v) => typeof v === "string" && v.trim()).join(", "),
-    plant?.enderecoInstalacao,
     client?.address,
   );
   const cityState = [
-    firstText(contractFields.cidade, plant?.city, client?.city, purchase.project.city),
-    firstText(contractFields.uf, plant?.state, client?.state, purchase.project.state),
+    firstText(plant?.city, client?.city, purchase.project.city, contractFields.cidade),
+    firstText(plant?.state, client?.state, purchase.project.state, contractFields.uf),
   ].filter(Boolean).join(" - ");
   const messageDetails = [
     `*Cliente:* ${purchase.project.clientName}`,
@@ -83,7 +68,6 @@ async function supplierOrderContext(purchaseId: number) {
     `*Endereço de entrega:* ${[address, cityState].filter(Boolean).join(", ") || "Não informado"}`,
     `*Material:* ${purchase.purchase.descricao}`,
     `*Forma de pagamento:* ${firstText(purchase.purchase.formaPagamento, contractFields.forma_pagamento, purchase.project.formaDePagamento) ?? "Não informada"}`,
-    `*Estrutura:* ${firstText(opportunity.tipo_de_estrutura, dealFields.tipo_de_estrutura, dealFields.tipo_de_telhado, plant?.tipoEstrutura) ?? "Não informada"}`,
   ];
   const message = [
     `*Pedido de compra — Solo Energia*`,
@@ -92,12 +76,13 @@ async function supplierOrderContext(purchaseId: number) {
     ...messageDetails,
     `*Valor da compra:* ${purchase.purchase.valor != null ? purchase.purchase.valor.toLocaleString("pt-BR", { style: "currency", currency: "BRL" }) : "Não informado"}`,
   ].join("\n");
-  const quoteValue = purchase.purchase.valorCotacao ?? crmSystemQuote(purchase.project.salesPayload);
+  const quoteValue = purchase.purchase.valorCotacao;
   const quoteMessage = [
     `*Solicitação de cotação — Solo Energia*`,
     `*Projeto:* ${purchase.project.clientName} (#${purchase.project.id})`,
     `*Fornecedor:* ${purchase.supplier.name}`,
     ...messageDetails,
+    ...supplierQuotePlantLines(plant),
     quoteValue != null
       ? `*Cotação anterior registrada:* ${quoteValue.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}\nEsse valor ainda está válido? Por favor, confirme ou envie uma cotação atualizada.`
       : `Por favor, envie uma nova cotação para os materiais acima.`,
@@ -280,7 +265,6 @@ router.get("/projects/:id/purchases", async (req, res) => {
       .select({
         purchase: projectPurchasesTable,
         supplierName: suppliersTable.name,
-        salesPayload: projectsTable.salesPayload,
       })
       .from(projectPurchasesTable)
       .leftJoin(suppliersTable, eq(projectPurchasesTable.supplierId, suppliersTable.id))
@@ -289,7 +273,6 @@ router.get("/projects/:id/purchases", async (req, res) => {
       .orderBy(asc(projectPurchasesTable.id));
     res.json(rows.map((r) => ({
       ...r.purchase,
-      valorCotacao: r.purchase.valorCotacao ?? crmSystemQuote(r.salesPayload),
       supplierName: r.supplierName ?? "(removido)",
     })));
   } catch (err) {
@@ -302,7 +285,7 @@ router.post("/projects/:id/purchases", async (req, res) => {
   try {
     const projectId = parseInt(String(req.params.id), 10);
     const [project] = await db
-      .select({ id: projectsTable.id, salesPayload: projectsTable.salesPayload })
+      .select({ id: projectsTable.id })
       .from(projectsTable)
       .where(eq(projectsTable.id, projectId));
     if (!project) {
@@ -324,10 +307,9 @@ router.post("/projects/:id/purchases", async (req, res) => {
     }
     const effectiveBefore = await snapshotEffectiveCategories(projectId);
     // Toda compra nasce como cotação; avanços passam pela máquina de estados no PATCH.
-    const valorCotacao = parsed.data.valorCotacao ?? crmSystemQuote(project.salesPayload);
     const [row] = await db
       .insert(projectPurchasesTable)
-      .values({ ...parsed.data, valorCotacao, status: "cotacao", projectId, categoria: supplier.tipo })
+      .values({ ...parsed.data, valorCotacao: parsed.data.valorCotacao ?? null, status: "cotacao", projectId, categoria: supplier.tipo })
       .returning();
     await recomputeProjectCosts(projectId, [supplier.tipo], effectiveBefore);
     res.status(201).json({ ...row, supplierName: supplier.name });
@@ -513,7 +495,15 @@ router.post("/purchases/:id/notify-supplier", async (req, res) => {
       res.status(404).json({ message: "Compra não encontrada" });
       return;
     }
-    const mode = req.body?.mode === "quote" ? "quote" : "order";
+    const request = z.object({
+      mode: z.enum(["quote", "order"]).optional(),
+      message: z.string().trim().min(1).max(8000).optional(),
+    }).safeParse(req.body);
+    if (!request.success) {
+      res.status(400).json({ message: "Mensagem inválida" });
+      return;
+    }
+    const mode = request.data.mode ?? "order";
     if (mode === "quote" && context.purchase.status !== "cotacao") {
       res.status(409).json({ message: "A solicitação de cotação só pode ser enviada enquanto estiver em cotação" });
       return;
@@ -530,7 +520,10 @@ router.post("/purchases/:id/notify-supplier", async (req, res) => {
       res.status(400).json({ message: "Cadastre o telefone/WhatsApp do fornecedor primeiro" });
       return;
     }
-    const result = await sendWhatsApp(context.supplier.telefone, mode === "quote" ? context.quoteMessage : context.message);
+    const message = mode === "quote"
+      ? request.data.message ?? context.quoteMessage
+      : context.message;
+    const result = await sendWhatsApp(context.supplier.telefone, message);
     if (!result.ok) {
       res.status(502).json({ message: `WhatsApp não confirmou o envio: ${result.error}` });
       return;

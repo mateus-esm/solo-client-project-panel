@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Plus, Trash2, ShoppingCart, Truck, PackageCheck, MessageCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -11,6 +11,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { DialogDescription } from "@/components/ui/dialog";
+import { Textarea } from "@/components/ui/textarea";
 import {
   Select,
   SelectContent,
@@ -315,6 +316,7 @@ function NotifySupplierDialog({
 }) {
   const queryClient = useQueryClient();
   const { toast } = useToast();
+  const [messageDraft, setMessageDraft] = useState("");
   const previewKey = ["supplier-order-preview", purchase.id, mode];
   const { data, isLoading, error } = useQuery<{
     supplierName: string;
@@ -332,10 +334,14 @@ function NotifySupplierDialog({
       quoteRequestedAt: string | null;
     }>(`/internal/purchases/${purchase.id}/supplier-order-preview?mode=${mode}`),
   });
+  useEffect(() => {
+    if (data?.message) setMessageDraft(data.message);
+  }, [data?.message]);
+
   const sendMutation = useMutation({
     mutationFn: () => api.post<{ sent: boolean; alreadySent: boolean }>(
       `/internal/purchases/${purchase.id}/notify-supplier`,
-      { mode },
+      { mode, ...(mode === "quote" ? { message: messageDraft.trim() } : {}) },
     ),
     onSuccess: () => {
       invalidateKeys.forEach((key) => queryClient.invalidateQueries({ queryKey: key }));
@@ -367,9 +373,22 @@ function NotifySupplierDialog({
               <p className="font-medium">{data?.supplierName}</p>
               <p className="text-muted-foreground">{data?.supplierPhone || "Fornecedor sem telefone cadastrado"}</p>
             </div>
-            <pre className="max-h-72 overflow-auto whitespace-pre-wrap rounded-lg bg-background p-3 text-xs font-sans">
-              {data?.message}
-            </pre>
+            {mode === "quote" ? (
+              <div className="space-y-1.5">
+                <Label htmlFor="supplier-quote-message" className="text-xs">Mensagem da cotação — edite antes de enviar</Label>
+                <Textarea
+                  id="supplier-quote-message"
+                  value={messageDraft}
+                  onChange={(event) => setMessageDraft(event.target.value)}
+                  maxLength={8000}
+                  className="min-h-64 max-h-96 overflow-y-auto text-xs font-sans"
+                />
+              </div>
+            ) : (
+              <pre className="max-h-72 overflow-auto whitespace-pre-wrap rounded-lg bg-background p-3 text-xs font-sans">
+                {data?.message}
+              </pre>
+            )}
             {mode === "order" && data?.notifiedAt && (
               <p className="text-xs text-primary">Este fornecedor já foi avisado sobre esta compra.</p>
             )}
@@ -378,7 +397,7 @@ function NotifySupplierDialog({
             )}
             <Button
               className="w-full"
-              disabled={!data?.supplierPhone || (mode === "order" && Boolean(data?.notifiedAt)) || sendMutation.isPending}
+              disabled={!data?.supplierPhone || (mode === "order" && Boolean(data?.notifiedAt)) || (mode === "quote" && !messageDraft.trim()) || sendMutation.isPending}
               onClick={() => sendMutation.mutate()}
             >
               <MessageCircle className="mr-2 h-4 w-4" />
