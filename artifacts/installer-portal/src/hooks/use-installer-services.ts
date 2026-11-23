@@ -389,3 +389,93 @@ export function useEndExecution() {
     },
   });
 }
+
+// ─── Retornos de serviço ─────────────────────────────────────────────────────
+
+export interface ServiceReturn {
+  id: number;
+  serviceId: number;
+  serviceName: string | null;
+  tipoServico: string | null;
+  endereco: string | null;
+  reason: string;
+  description: string | null;
+  status: 'aberto' | 'agendado' | 'concluido' | 'cancelado';
+  scheduledAt: string | null;
+  openedBy: string;
+  resolutionNote: string | null;
+  closedAt: string | null;
+  createdAt: string;
+  photos: { id: number; name: string | null; url: string }[];
+}
+
+export function useInstallerReturns(serviceId?: number) {
+  return useQuery<ServiceReturn[]>({
+    queryKey: ['installer', 'returns', serviceId ?? 'all'],
+    queryFn: async () => {
+      const qs = serviceId !== undefined ? `?serviceId=${serviceId}` : '';
+      const res = await fetch(`/api/installer/returns${qs}`, { credentials: 'include' });
+      if (!res.ok) throw new Error('Falha ao carregar retornos');
+      return res.json();
+    },
+  });
+}
+
+export function useOpenReturn() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ serviceId, reason, description, files }: { serviceId: number; reason: string; description: string; files: File[] }) => {
+      const created = (await executionRequest(
+        await fetch(`/api/installer/services/${serviceId}/returns`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ reason, description: description || null }),
+        }),
+        'Falha ao abrir o retorno',
+      )) as ServiceReturn;
+      const failed: string[] = [];
+      for (const file of files) {
+        try {
+          await executionRequest(await postReturnPhoto(created.id, file), 'Falha ao enviar foto');
+        } catch {
+          failed.push(file.name);
+        }
+      }
+      return { created, failed };
+    },
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['installer', 'returns'] }),
+  });
+}
+
+function postReturnPhoto(returnId: number, file: File) {
+  const body = new FormData();
+  body.append('file', file);
+  return fetch(`/api/installer/returns/${returnId}/photos`, { method: 'POST', credentials: 'include', body });
+}
+
+export function useUploadReturnPhoto() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, file }: { id: number; file: File }) =>
+      executionRequest(await postReturnPhoto(id, file), 'Falha ao enviar foto'),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['installer', 'returns'] }),
+  });
+}
+
+export function useCloseReturn() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, resolutionNote }: { id: number; resolutionNote: string }) =>
+      executionRequest(
+        await fetch(`/api/installer/returns/${id}/close`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ resolutionNote }),
+        }),
+        'Falha ao concluir o retorno',
+      ),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['installer', 'returns'] }),
+  });
+}

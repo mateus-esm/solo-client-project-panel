@@ -8,6 +8,7 @@ import {
   serviceFilesTable,
   serviceWorkSessionsTable,
   serviceDailyReportsTable,
+  serviceReturnsTable,
   type ServiceFile,
 } from "@workspace/db/schema";
 import { eq, and, desc, inArray, isNull, or, sql } from "drizzle-orm";
@@ -30,6 +31,15 @@ import {
   pendingChecklistItems,
   startMessageValues,
 } from "../lib/execution";
+import {
+  RETURN_PHOTO_TYPES,
+  closeReturnSchema,
+  isFinalReturnStatus,
+  loadReturns,
+  openReturnSchema,
+  storeReturnPhoto,
+  toInstallerReturn,
+} from "../lib/returns";
 import { EXECUTION_TEMPLATE_CODES } from "../lib/execution-templates";
 import {
   hashPassword,
@@ -1277,6 +1287,142 @@ router.post(
     }
   },
 );
+
+// ─── Retornos de serviço ──────────────────────────────────────────────────────
+// A equipe vê apenas retornos atribuídos a ela (accountId = sua conta), com
+// campos operacionais — nunca dados financeiros do serviço.
+
+router.get("/installer/returns", requireInstaller, async (req: InstallerRequest, res) => {
+  try {
+    const conditions = [eq(serviceReturnsTable.accountId, req.installer!.id)];
+    if (req.query.serviceId !== undefined) {
+      const serviceId = Number.parseInt(String(req.query.serviceId), 10);
+      if (!Number.isInteger(serviceId)) {
+        res.status(400).json({ message: "ID inválido" });
+        return;
+      }
+      conditions.push(eq(serviceReturnsTable.serviceId, serviceId));
+    }
+    res.json((await loadReturns(and(...conditions))).map(toInstallerReturn));
+  } catch (err) {
+    req.log.error({ err }, "Failed to list installer returns");
+    res.status(500).json({ message: "Internal server error" });
+  }
+});
+
+router.post("/installer/services/:id/returns", requireInstaller, async (req: InstallerRequest, res) => {
+  try {
+    const id = Number.parseInt(String(req.params.id), 10);
+    const parsed = openReturnSchema.safeParse(req.body);
+    if (!Number.isInteger(id) || !parsed.success) {
+      res.status(400).json({ message: parsed.success ? "ID inválido" : (parsed.error.issues[0]?.message ?? "Dados inválidos") });
+      return;
+    }
+    const service = await findManagedService(req, id);
+    if (!service) {
+      res.status(404).json({ message: "Serviço não encontrado" });
+      return;
+    }
+    const [created] = await db
+      .insert(serviceReturnsTable)
+      .values({
+        serviceId: id,
+        projectId: service.projectId,
+        accountId: req.installer!.id,
+        reason: parsed.data.reason,
+        description: parsed.data.description || null,
+        openedBy: req.installer!.teamName,
+        openedByAccountId: req.installer!.id,
+      })
+      .returning();
+    const [full] = await loadReturns(eq(serviceReturnsTable.id, created.id));
+    res.status(201).json(toInstallerReturn(full));
+  } catch (err) {
+    req.log.error({ err }, "Failed to open installer return");
+    res.status(500).json({ message: "Internal server error" });
+  }
+});
+
+async function findOwnReturn(req: InstallerRequest, id: number) {
+  const [row] = await db
+    .select()
+    .from(serviceReturnsTable)
+    .where(and(eq(serviceReturnsTable.id, id), eq(serviceReturnsTable.accountId, req.installer!.id)))
+    .limit(1);
+  return row ?? null;
+}
+
+router.post(
+  "/installer/returns/:id/photos",
+  requireInstaller,
+  uploadSingle,
+  async (req: InstallerRequest, res) => {
+    try {
+      const id = Number.parseInt(String(req.params.id), 10);
+      if (!Number.isInteger(id) || !req.file) {
+        res.status(400).json({ message: "Selecione uma foto" });
+        return;
+      }
+      if (!RETURN_PHOTO_TYPES.includes(req.file.mimetype)) {
+        res.status(400).json({ message: "Envie uma imagem (JPG, PNG, WEBP ou HEIC)." });
+        return;
+      }
+      const existing = await findOwnReturn(req, id);
+      if (!existing) {
+        res.status(404).json({ message: "Retorno não encontrado" });
+        return;
+      }
+      if (isFinalReturnStatus(existing.status)) {
+        res.status(409).json({ message: "Este retorno já foi encerrado." });
+        return;
+      }
+      const photo = await storeReturnPhoto(objectStorage, id, req.file);
+      res.status(201).json({ id: photo.id, name: photo.name, url: photo.url });
+    } catch (err) {
+      req.log.error({ err }, "Failed to upload return photo");
+      res.status(500).json({ message: "Não foi possível salvar a foto" });
+    }
+  },
+);
+
+router.post("/installer/returns/:id/close", requireInstaller, async (req: InstallerRequest, res) => {
+  try {
+    const id = Number.parseInt(String(req.params.id), 10);
+    const parsed = closeReturnSchema.safeParse(req.body);
+    if (!Number.isInteger(id) || !parsed.success) {
+      res.status(400).json({ message: parsed.success ? "ID inválido" : (parsed.error.issues[0]?.message ?? "Dados inválidos") });
+      return;
+    }
+    const now = new Date();
+    const [updated] = await db
+      .update(serviceReturnsTable)
+      .set({
+        status: "concluido",
+        resolutionNote: parsed.data.resolutionNote,
+        closedAt: now,
+        closedBy: req.installer!.teamName,
+        updatedAt: now,
+      })
+      .where(
+        and(
+          eq(serviceReturnsTable.id, id),
+          eq(serviceReturnsTable.accountId, req.installer!.id),
+          inArray(serviceReturnsTable.status, ["aberto", "agendado"]),
+        ),
+      )
+      .returning({ id: serviceReturnsTable.id });
+    if (!updated) {
+      const existing = await findOwnReturn(req, id);
+      res.status(existing ? 409 : 404).json({ message: existing ? "Este retorno já foi encerrado." : "Retorno não encontrado" });
+      return;
+    }
+    const [full] = await loadReturns(eq(serviceReturnsTable.id, id));
+    res.json(toInstallerReturn(full));
+  } catch (err) {
+    req.log.error({ err }, "Failed to close installer return");
+    res.status(500).json({ message: "Internal server error" });
+  }
+});
 
 router.post("/installer/services/:id/execution/end", requireInstaller, async (req: InstallerRequest, res) => {
   try {

@@ -939,3 +939,28 @@ export interface TemplateAdminPayload {
   autoFills: AutoFillOption[];
   templates: TemplateRow[];
 }
+
+// ─── Retornos de serviço ─────────────────────────────────────────────────────
+
+export type ReturnStatus = "aberto" | "agendado" | "concluido" | "cancelado";
+
+export interface ServiceReturnItem {
+  id: number;
+  serviceId: number;
+  projectId: number | null;
+  accountId: number | null;
+  teamName: string | null;
+  serviceName: string | null;
+  tipoServico: string | null;
+  endereco: string | null;
+  reason: string;
+  description: string | null;
+  status: ReturnStatus;
+  scheduledAt: string | null;
+  openedBy: string;
+  resolutionNote: string | null;
+  closedAt: string | null;
+  closedBy: string | null;
+  createdAt: string;
+  photos: { id: number; name: string | null; url: string }[];
+}

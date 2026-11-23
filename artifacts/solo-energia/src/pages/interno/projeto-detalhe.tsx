@@ -6,6 +6,7 @@ import { InternalLayout } from "@/components/internal-layout";
 import { ProcessoFicha } from "@/components/processo-ficha";
 import { ChecklistGroups } from "@/components/checklist-groups";
 import { PlantCard } from "@/components/plant-card";
+import { ReturnsPanel } from "@/components/service-returns";
 import { ComprasSection } from "@/components/compras-section";
 import { FinanceiroSection } from "@/components/financeiro-section";
 import { NotificarWhatsApp } from "@/components/notificar-whatsapp";
@@ -491,6 +492,10 @@ export default function ProjetoDetalhePage() {
             ))}
           </div>
         )}
+      </div>
+
+      <div className="bg-card border border-white/5 rounded-3xl p-6">
+        <ReturnsPanel projectId={project.id} title="Retornos do projeto" />
       </div>
     </InternalLayout>
   );

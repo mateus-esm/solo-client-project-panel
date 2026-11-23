@@ -1,5 +1,6 @@
 import { useInstallerServices } from '@/hooks/use-installer-services';
 import { InstallerLayout } from '@/components/installer-layout';
+import { ReturnsCard } from '@/components/service-returns';
 import { format, parseISO } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
 import { Link } from 'wouter';
@@ -32,6 +33,7 @@ export default function ServicesDashboard() {
   if (!services || services.length === 0) {
     return (
       <InstallerLayout title="Meus Serviços">
+        <div className="mb-6"><ReturnsCard /></div>
         <div className="flex flex-col items-center justify-center text-center p-12 bg-card rounded-2xl border border-white/5 min-h-[400px]">
           <div className="w-20 h-20 bg-muted/50 rounded-full flex items-center justify-center mb-6">
             <CheckCircle2 className="w-10 h-10 text-muted-foreground/50" />
@@ -72,6 +74,7 @@ export default function ServicesDashboard() {
 
   return (
     <InstallerLayout title="Serviços Atribuídos">
+      <div className="mb-6"><ReturnsCard /></div>
       <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
         {services.map((service) => {
           const statusConfig = getStatusConfig(service.status);

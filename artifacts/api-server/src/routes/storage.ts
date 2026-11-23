@@ -13,6 +13,8 @@ import {
   documentsTable,
   servicesTable,
   serviceFilesTable,
+  serviceReturnsTable,
+  serviceReturnPhotosTable,
   installerTeamMembersTable,
   homologacaoProcessosTable,
   projectsTable,
@@ -71,6 +73,15 @@ async function installerOwnsFile(
     )
     .limit(1);
   if (serviceFile) return true;
+
+  // Fotos de retornos atribuídos à própria equipe.
+  const [returnPhoto] = await db
+    .select({ id: serviceReturnPhotosTable.id })
+    .from(serviceReturnPhotosTable)
+    .innerJoin(serviceReturnsTable, eq(serviceReturnPhotosTable.returnId, serviceReturnsTable.id))
+    .where(and(eq(serviceReturnsTable.accountId, accountId), eq(serviceReturnPhotosTable.url, fileUrl)))
+    .limit(1);
+  if (returnPhoto) return true;
 
   const [member] = await db
     .select({ id: installerTeamMembersTable.id })

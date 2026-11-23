@@ -1,6 +1,7 @@
 import { Router, type IRouter } from "express";
 import projectsRouter from "./projects";
 import servicesRouter from "./services";
+import returnsRouter from "./returns";
 import techniciansRouter from "./technicians";
 import installersRouter from "./installers";
 import procurementRouter from "./procurement";
@@ -18,6 +19,7 @@ const router: IRouter = Router();
 router.use(requireAdmin);
 router.use(projectsRouter);
 router.use(servicesRouter);
+router.use(returnsRouter);
 router.use(techniciansRouter);
 router.use(installersRouter);
 router.use(procurementRouter);

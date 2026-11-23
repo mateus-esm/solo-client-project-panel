@@ -7,6 +7,7 @@ import {
   teamQualificationsTable,
   servicesTable,
   serviceQualityRatingsTable,
+  serviceReturnsTable,
 } from "@workspace/db/schema";
 import { eq, and } from "drizzle-orm";
 import { withStatus, summarizeQualifications, todaySaoPaulo } from "../../lib/qualifications";
@@ -194,8 +195,8 @@ router.delete("/installers/qualifications/:qid", async (req, res) => {
 
 // ─── Scorecard por equipe ─────────────────────────────────────────────────────
 // ?from=YYYY-MM-DD&to=YYYY-MM-DD filtra pela data de conclusão (término, ou última
-// atualização quando sem término). "Serviços com retorno" ainda não tem fonte de
-// dados (rastreio de retornos é outra entrega) e volta como null.
+// atualização quando sem término). "Serviços com retorno" conta serviços concluídos
+// da equipe que tiveram ao menos um retorno não cancelado (de qualquer equipe).
 
 router.get("/installers/scorecard", async (req, res) => {
   try {
@@ -206,6 +207,8 @@ router.get("/installers/scorecard", async (req, res) => {
       .from(installerAccountsTable);
     const services = await db.select().from(servicesTable);
     const ratings = await db.select().from(serviceQualityRatingsTable);
+    const returnRows = await db.select({ serviceId: serviceReturnsTable.serviceId, status: serviceReturnsTable.status }).from(serviceReturnsTable);
+    const servicesWithReturnIds = new Set(returnRows.filter((r) => r.status !== "cancelado").map((r) => r.serviceId));
     const ratingByService = new Map(ratings.map((r) => [r.serviceId, r]));
     const inPeriod = (d: Date) => {
       const day = todaySaoPaulo(d);
@@ -230,7 +233,7 @@ router.get("/installers/scorecard", async (req, res) => {
         servicesExecuted: done.length,
         ratedServices: rated.length,
         averageQuality: rated.length ? Math.round((rated.reduce((s, r) => s + r.rating, 0) / rated.length) * 10) / 10 : null,
-        servicesWithReturn: null as number | null,
+        servicesWithReturn: done.filter((s) => servicesWithReturnIds.has(s.id)).length,
         openPendencies: pendencies,
         openServices: open.length,
       });

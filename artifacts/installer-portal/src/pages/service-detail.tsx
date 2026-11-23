@@ -20,6 +20,7 @@ import { Separator } from '@/components/ui/separator';
 import { useToast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
 import { ServiceExecutionCard } from '@/components/service-execution';
+import { ReturnsCard } from '@/components/service-returns';
 import { ServiceChecklist, serviceChecklistMissingItems } from '@/components/service-checklist';
 import {
   Dialog,
@@ -681,6 +682,10 @@ export default function ServiceDetail() {
                 <ServiceExecutionCard service={service} checklistMissing={checklistMissing.length} />
               )}
               <ServiceChecklist service={service} />
+              <ReturnsCard
+                serviceId={service.id}
+                canOpen={service.propostaStatus === 'rascunho' || service.propostaStatus === 'assinada'}
+              />
             </>
           )}
 

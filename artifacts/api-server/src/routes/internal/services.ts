@@ -7,6 +7,8 @@ import {
   installerTeamMembersTable,
   installerAccountsTable,
   serviceQualityRatingsTable,
+  serviceReturnsTable,
+  serviceReturnPhotosTable,
   insertServiceSchema,
   insertServiceFileSchema,
   type ServiceFile,
@@ -397,6 +399,13 @@ router.delete("/services/:id", async (req, res) => {
       await tx.delete(serviceFilesTable).where(eq(serviceFilesTable.serviceId, id));
       await tx.delete(serviceTeamMembersTable).where(eq(serviceTeamMembersTable.serviceId, id));
       await tx.delete(serviceQualityRatingsTable).where(eq(serviceQualityRatingsTable.serviceId, id));
+      const returnIds = (
+        await tx.select({ id: serviceReturnsTable.id }).from(serviceReturnsTable).where(eq(serviceReturnsTable.serviceId, id))
+      ).map((r) => r.id);
+      if (returnIds.length) {
+        await tx.delete(serviceReturnPhotosTable).where(inArray(serviceReturnPhotosTable.returnId, returnIds));
+        await tx.delete(serviceReturnsTable).where(eq(serviceReturnsTable.serviceId, id));
+      }
       await tx.delete(servicesTable).where(eq(servicesTable.id, id));
     });
     res.status(204).end();

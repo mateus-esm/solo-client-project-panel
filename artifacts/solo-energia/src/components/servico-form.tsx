@@ -31,6 +31,7 @@ import {
 import { Check, ChevronsUpDown } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { ExecutionSection } from "@/components/execution-section";
+import { ReturnsPanel } from "@/components/service-returns";
 import { QualificationWarning, QualityRatingSection } from "@/components/team-qualifications";
 import {
   api,
@@ -1078,6 +1079,7 @@ export function ServicoFormDialog({
               </div>
               <MembersPicker service={service} teamName={service.equipeExecucao ?? ""} />
               <ExecutionSection serviceId={service.id} />
+              <ReturnsPanel serviceId={service.id} canOpen />
               {service.status === "Concluído" && <QualityRatingSection service={service} />}
               <div className="grid md:grid-cols-2 gap-3">
                 <FileSection service={service} kind="contrato_escopo" title="Contrato e Escopo (links)" />

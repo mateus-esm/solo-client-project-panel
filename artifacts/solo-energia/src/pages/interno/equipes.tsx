@@ -15,6 +15,7 @@ import {
 } from "@/components/ui/dialog";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { useToast } from "@/hooks/use-toast";
+import { ReturnsPanel } from "@/components/service-returns";
 import { QualificationsSection, ScorecardBlock, GuidanceNote, PERIODS, useScorecards } from "@/components/team-qualifications";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { api, type TeamScorecard, type InstallerAccount, type TeamMember, type Technician } from "@/lib/internal-api";
@@ -318,6 +319,7 @@ function TeamCard({ account, card }: { account: InstallerAccount; card?: TeamSco
         </div>
       </div>
       <QualificationsSection account={account} />
+      <div className="mt-3"><ReturnsPanel accountId={account.id} title="Retornos atribuídos à equipe" /></div>
     </div>
   );
 }

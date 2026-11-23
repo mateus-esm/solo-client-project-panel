@@ -241,7 +241,7 @@ export function ScorecardBlock({ card }: { card?: TeamScorecard }) {
     <div className="grid grid-cols-4 gap-2 mb-3" data-testid="team-scorecard">
       {cell("Executados", String(card.servicesExecuted))}
       {cell("Qualidade", card.averageQuality != null ? `${card.averageQuality.toFixed(1)} ★` : "—", `${card.ratedServices} serviço(s) avaliado(s)`)}
-      {cell("Com retorno", card.servicesWithReturn != null ? String(card.servicesWithReturn) : "—", "Disponível quando o rastreio de retornos existir")}
+      {cell("Com retorno", card.servicesWithReturn != null ? String(card.servicesWithReturn) : "—", "Serviços concluídos que tiveram ao menos um retorno")}
       {cell("Pendências", String(card.openPendencies), `${card.openServices} serviço(s) em aberto`)}
     </div>
   );
