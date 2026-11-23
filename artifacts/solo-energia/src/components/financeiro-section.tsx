@@ -162,6 +162,7 @@ function PlanoForm({
       }),
     onSuccess: () => {
       invalidateKeys.forEach((key) => queryClient.invalidateQueries({ queryKey: key }));
+      queryClient.invalidateQueries({ queryKey: ["internal-projects"] });
       toast({ title: "Plano de pagamento gerado", description: "As parcelas já aparecem no portal do cliente." });
       onDone();
     },
@@ -246,6 +247,7 @@ export function FinanceiroSection({
   const invalidateAll = () => {
     queryClient.invalidateQueries({ queryKey: paymentsKey });
     queryClient.invalidateQueries({ queryKey: invalidateKey });
+    queryClient.invalidateQueries({ queryKey: ["internal-projects"] });
   };
 
   const togglePaid = useMutation({

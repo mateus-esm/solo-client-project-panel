@@ -61,6 +61,7 @@ export default function ServicosPage() {
 
   const projectName = (id: number | null) =>
     id == null ? "—" : (projects ?? []).find((p) => p.id === id)?.clientName ?? `#${id}`;
+  const projectById = new Map((projects ?? []).map((project) => [project.id, project]));
 
   const matchedServices = (services ?? []).filter((s) => {
     const query = search.trim().toLocaleLowerCase("pt-BR");
@@ -91,6 +92,12 @@ export default function ServicosPage() {
   const paidServices = (services ?? []).filter((s) => s.pagamentoRealizado || s.statusPagamento === "Pago");
   const pendingServices = (services ?? []).filter((s) => !s.pagamentoRealizado && s.statusPagamento !== "Pago");
   const paidAmount = paidServices.reduce((sum, s) => sum + (s.valorFechado ?? s.valorServico ?? 0), 0);
+  const projectIdsWithServices = new Set((services ?? []).map((service) => service.projectId).filter((id): id is number => id != null));
+  const clientPaymentSummaries = [...projectIdsWithServices]
+    .map((id) => projectById.get(id)?.clientPaymentSummary)
+    .filter((summary): summary is NonNullable<typeof summary> => summary != null);
+  const clientReceived = clientPaymentSummaries.reduce((sum, summary) => sum + summary.received, 0);
+  const clientRemaining = clientPaymentSummaries.reduce((sum, summary) => sum + summary.remaining, 0);
 
   const deleteService = useMutation({
     mutationFn: (id: number) => api.del(`/internal/services/${id}`),
@@ -158,7 +165,7 @@ export default function ServicosPage() {
         </div>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-5">
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-3 mb-5">
         <button
           type="button"
           onClick={() => { setStatusFilter(ALL); setPagamentoFilter(ALL); }}
@@ -185,6 +192,16 @@ export default function ServicosPage() {
           <p className="text-xl font-semibold text-foreground mt-1">{pendingServices.length}</p>
           <p className="text-xs text-muted-foreground mt-0.5">Aguardando pagamento</p>
         </button>
+        <div className="bg-card border border-white/5 rounded-2xl p-4">
+          <p className="text-xs text-muted-foreground">Recebido dos clientes</p>
+          <p className="text-xl font-semibold text-foreground mt-1">{formatBRL(clientReceived)}</p>
+          <p className="text-xs text-muted-foreground mt-0.5">Em planos de projetos com serviços</p>
+        </div>
+        <div className="bg-card border border-white/5 rounded-2xl p-4">
+          <p className="text-xs text-muted-foreground">Saldo dos clientes</p>
+          <p className="text-xl font-semibold text-foreground mt-1">{formatBRL(clientRemaining)}</p>
+          <p className="text-xs text-muted-foreground mt-0.5">Parcelas ainda não recebidas</p>
+        </div>
       </div>
 
       {isLoading ? (
@@ -219,7 +236,17 @@ export default function ServicosPage() {
                   >
                     <td className="px-4 py-3 text-foreground">{s.name}</td>
                     <td className="px-4 py-3 text-muted-foreground">{s.tipoServico ?? "—"}</td>
-                    <td className="px-4 py-3 text-muted-foreground">{projectName(s.projectId)}</td>
+                    <td className="px-4 py-3 text-muted-foreground">
+                      <p>{projectName(s.projectId)}</p>
+                      {s.projectId != null && projectById.get(s.projectId)?.clientPaymentSummary && (
+                        <p className="text-[11px] mt-1">
+                          Cliente: {formatBRL(projectById.get(s.projectId)!.clientPaymentSummary!.received)} recebido
+                          {" · "}
+                          {formatBRL(projectById.get(s.projectId)!.clientPaymentSummary!.remaining)} restante
+                          {projectById.get(s.projectId)?.paymentPlanType === "cartao" ? " · cartão liquidado" : ""}
+                        </p>
+                      )}
+                    </td>
                     <td className="px-4 py-3 text-foreground">{formatBRL(s.valorServico)}</td>
                     <td className="px-4 py-3 text-muted-foreground">
                       {s.dataExecucao ? new Date(s.dataExecucao).toLocaleDateString("pt-BR") : "—"}

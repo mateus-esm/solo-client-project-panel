@@ -20,12 +20,14 @@ import {
   documentsTable,
   clientIntakeSubmissionsTable,
   projectAccessEmailsTable,
+  paymentsTable,
   type PipelineStage,
 } from "@workspace/db/schema";
 import { eq, and, asc, sql, inArray } from "drizzle-orm";
 import { z } from "zod/v4";
 import { logger } from "../../lib/logger";
 import { stepCompletionPercent } from "../../lib/jestor";
+import { summarizeClientPayments } from "../../lib/client-payment-summary";
 import { resolveAcoes } from "../../lib/checklist-actions";
 import { getOrCreateProcesso, patchProcesso, processoPatchSchema } from "../homologacao";
 import { sendWhatsApp } from "../../lib/notifications";
@@ -169,10 +171,30 @@ router.get("/projects", async (req, res) => {
         .where(inArray(clientIntakeSubmissionsTable.projectId, projects.map((p) => p.id)))
       : [];
     const intakeStatus = new Map(intakeRows.map((row) => [row.projectId, row.status]));
+    const paymentRows = projects.length
+      ? await db
+        .select({
+          projectId: paymentsTable.projectId,
+          amount: paymentsTable.amount,
+          status: paymentsTable.status,
+        })
+        .from(paymentsTable)
+        .where(inArray(paymentsTable.projectId, projects.map((p) => p.id)))
+      : [];
+    const paymentsByProject = new Map<number, typeof paymentRows>();
+    for (const row of paymentRows) {
+      const list = paymentsByProject.get(row.projectId) ?? [];
+      list.push(row);
+      paymentsByProject.set(row.projectId, list);
+    }
     res.json(projects.map((p) => ({
       ...p,
       supply: supplies.get(p.id) ?? EMPTY_SUPPLY,
       clientIntakeStatus: intakeStatus.get(p.id) ?? null,
+      clientPaymentSummary: summarizeClientPayments(
+        p.paymentPlanType,
+        paymentsByProject.get(p.id) ?? [],
+      ),
     })));
   } catch (err) {
     req.log.error({ err }, "Failed to list internal projects");

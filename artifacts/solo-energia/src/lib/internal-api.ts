@@ -187,6 +187,11 @@ export interface InternalProject {
   homologacaoPago: boolean;
   homologacaoFormaPagamento: string | null;
   homologacaoPix: string | null;
+  clientPaymentSummary?: {
+    planTotal: number;
+    received: number;
+    remaining: number;
+  } | null;
   // Origem comercial — preenchido pelo handoff do pipeline de vendas.
   salesDealId: string | null;
   consultorNome: string | null;

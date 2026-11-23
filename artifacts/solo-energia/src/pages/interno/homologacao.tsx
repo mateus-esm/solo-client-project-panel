@@ -63,6 +63,14 @@ export default function HomologacaoPage() {
   const unpaid = (projects ?? []).filter((project) => !project.homologacaoPago);
   const paidTotal = paid.reduce((total, project) => total + (project.homologacaoValor ?? 0), 0);
   const dueTotal = unpaid.reduce((total, project) => total + (project.homologacaoValor ?? 0), 0);
+  const clientReceived = (projects ?? []).reduce(
+    (total, project) => total + (project.clientPaymentSummary?.received ?? 0),
+    0,
+  );
+  const clientRemaining = (projects ?? []).reduce(
+    (total, project) => total + (project.clientPaymentSummary?.remaining ?? 0),
+    0,
+  );
 
   return (
     <InternalLayout>
@@ -75,21 +83,31 @@ export default function HomologacaoPage() {
         </p>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-5">
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-3 mb-5">
         <button type="button" onClick={() => setPaymentFilter(ALL)} className="text-left bg-card border border-white/5 rounded-2xl p-4 hover:border-primary/30 transition-colors">
           <p className="text-xs text-muted-foreground">Projetos em homologação</p>
           <p className="text-xl font-semibold text-foreground mt-1">{projects?.length ?? 0}</p>
         </button>
         <button type="button" onClick={() => setPaymentFilter(PAID)} className="text-left bg-card border border-white/5 rounded-2xl p-4 hover:border-green-500/30 transition-colors">
-          <p className="text-xs text-muted-foreground flex items-center gap-1.5"><CheckCircle2 className="w-3.5 h-3.5 text-green-400" /> Homologações pagas</p>
+          <p className="text-xs text-muted-foreground flex items-center gap-1.5"><CheckCircle2 className="w-3.5 h-3.5 text-green-400" /> Pagamentos ao técnico</p>
           <p className="text-xl font-semibold text-foreground mt-1">{paid.length}</p>
-          <p className="text-xs text-muted-foreground mt-0.5">{formatBRL(paidTotal)}</p>
+          <p className="text-xs text-muted-foreground mt-0.5">{formatBRL(paidTotal)} pagos</p>
         </button>
         <button type="button" onClick={() => setPaymentFilter(UNPAID)} className="text-left bg-card border border-white/5 rounded-2xl p-4 hover:border-amber-500/30 transition-colors">
-          <p className="text-xs text-muted-foreground flex items-center gap-1.5"><Wallet className="w-3.5 h-3.5 text-amber-300" /> Aguardando pagamento</p>
+          <p className="text-xs text-muted-foreground flex items-center gap-1.5"><Wallet className="w-3.5 h-3.5 text-amber-300" /> A pagar ao técnico</p>
           <p className="text-xl font-semibold text-foreground mt-1">{unpaid.length}</p>
           <p className="text-xs text-muted-foreground mt-0.5">{formatBRL(dueTotal)}</p>
         </button>
+        <div className="bg-card border border-white/5 rounded-2xl p-4">
+          <p className="text-xs text-muted-foreground">Recebido dos clientes</p>
+          <p className="text-xl font-semibold text-foreground mt-1">{formatBRL(clientReceived)}</p>
+          <p className="text-xs text-muted-foreground mt-0.5">Cartão integral · parcelas diretas por recebimento</p>
+        </div>
+        <div className="bg-card border border-white/5 rounded-2xl p-4">
+          <p className="text-xs text-muted-foreground">Saldo dos clientes</p>
+          <p className="text-xl font-semibold text-foreground mt-1">{formatBRL(clientRemaining)}</p>
+          <p className="text-xs text-muted-foreground mt-0.5">Parcelas diretas ainda não recebidas</p>
+        </div>
       </div>
 
       <div className="flex flex-col sm:flex-row gap-2 mb-4">
@@ -137,7 +155,8 @@ export default function HomologacaoPage() {
                   <th className="px-4 py-3 font-medium">Técnico</th>
                   <th className="px-4 py-3 font-medium">Valor</th>
                   <th className="px-4 py-3 font-medium">Forma de pagamento</th>
-                  <th className="px-4 py-3 font-medium">Pagamento</th>
+                  <th className="px-4 py-3 font-medium">Pagamento ao técnico</th>
+                  <th className="px-4 py-3 font-medium">Recebido / saldo do cliente</th>
                   <th className="px-4 py-3 font-medium">Projeto</th>
                 </tr>
               </thead>
@@ -158,6 +177,15 @@ export default function HomologacaoPage() {
                     <td className="px-4 py-3 text-foreground">{formatBRL(p.homologacaoValor)}</td>
                     <td className="px-4 py-3 text-muted-foreground">{p.homologacaoFormaPagamento || "—"}</td>
                     <td className="px-4 py-3"><Badge variant="outline" className={paidClass(p.homologacaoPago)}>{p.homologacaoPago ? "Pago" : "Pendente"}</Badge></td>
+                    <td className="px-4 py-3 text-xs min-w-48">
+                      {p.clientPaymentSummary ? (
+                        <>
+                          <p className="text-foreground">{formatBRL(p.clientPaymentSummary.received)} recebido</p>
+                          <p className="text-muted-foreground">{formatBRL(p.clientPaymentSummary.remaining)} restante</p>
+                          {p.paymentPlanType === "cartao" && <Badge variant="secondary" className="mt-1">Cartão · recebido integralmente</Badge>}
+                        </>
+                      ) : <span className="text-muted-foreground">Sem plano configurado</span>}
+                    </td>
                     <td className="px-4 py-3">
                       <Link href={`/interno/projetos/${p.id}`} className="inline-flex items-center gap-1 text-xs text-primary hover:underline">
                         Abrir <ExternalLink className="w-3 h-3" />
