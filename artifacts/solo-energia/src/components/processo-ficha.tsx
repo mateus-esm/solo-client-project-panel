@@ -1,12 +1,13 @@
 import { useState, useRef, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { FileCheck2, Loader2, Upload, ExternalLink, AlertCircle, CheckCircle2 } from "lucide-react";
+import { FileCheck2, Loader2, Upload, ExternalLink, AlertCircle, CheckCircle2, RotateCw } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import {
   KANBAN_STAGES,
   KANBAN_LABELS,
   homologacaoGet,
   homologacaoPatch,
+  homologacaoPost,
   type Processo,
   type KanbanStage,
 } from "@/lib/homologacao-api";
@@ -83,6 +84,22 @@ export function ProcessoFicha({
     },
     onError: (err: Error) =>
       toast({ title: "Erro", description: err.message, variant: "destructive" }),
+  });
+  const retryReminder = useMutation({
+    mutationFn: () =>
+      homologacaoPost<{ status: "enviado" | "falhou"; error: string | null }>(
+        `/internal/projects/${projectId}/processo/reminder/retry`,
+      ),
+    onSuccess: async (result) => {
+      await queryClient.invalidateQueries({ queryKey });
+      toast({
+        title: result.status === "enviado" ? "Lembrete enviado" : "Falha no envio",
+        description: result.error ?? undefined,
+        variant: result.status === "falhou" ? "destructive" : "default",
+      });
+    },
+    onError: (err: Error) =>
+      toast({ title: "Não foi possível tentar novamente", description: err.message, variant: "destructive" }),
   });
 
   function saveField(field: keyof Processo) {
@@ -181,6 +198,23 @@ export function ProcessoFicha({
             <p className="text-xs text-muted-foreground mt-1">
               Próximo lembrete: {formatTimestamp(reminder?.nextAt)}
             </p>
+            {reminder?.lastStatus === "falhou" && (
+              <>
+                <p className="mt-2 text-xs text-destructive" data-testid={`text-reminder-error-${projectId}`}>
+                  Motivo da falha: {reminder.lastError || "Não há detalhe registrado para esta tentativa."}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => retryReminder.mutate()}
+                  disabled={retryReminder.isPending}
+                  className="mt-3 inline-flex items-center gap-2 rounded-xl border border-primary/30 px-3 py-2 text-xs text-primary hover:bg-primary/10 disabled:opacity-50"
+                  data-testid={`button-retry-reminder-${projectId}`}
+                >
+                  <RotateCw className={`h-3.5 w-3.5 ${retryReminder.isPending ? "animate-spin" : ""}`} />
+                  {retryReminder.isPending ? "Tentando…" : "Tentar novamente"}
+                </button>
+              </>
+            )}
           </div>
           <form
             className="flex items-end gap-2"

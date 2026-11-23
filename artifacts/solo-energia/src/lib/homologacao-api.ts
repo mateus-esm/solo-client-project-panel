@@ -51,6 +51,7 @@ export interface Processo {
     lastSentAt: string | null;
     nextAt: string | null;
     lastStatus: string | null;
+    lastError: string | null;
   };
   updatedAt: string;
 }
@@ -124,6 +125,18 @@ export async function homologacaoPatch<T>(path: string, body: unknown): Promise<
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
     throw new Error((err as any).message ?? "Erro ao salvar");
+  }
+  return res.json();
+}
+
+export async function homologacaoPost<T>(path: string): Promise<T> {
+  const res = await fetch(`/api${path}`, {
+    method: "POST",
+    credentials: "include",
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error((err as any).message ?? "Erro ao executar ação");
   }
   return res.json();
 }

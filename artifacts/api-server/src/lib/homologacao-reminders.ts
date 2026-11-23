@@ -99,6 +99,7 @@ async function recordReminderAttempt(input: {
   clientName: string;
   portalUrl: string;
   intervalHours: number;
+  sentBy?: "system" | "admin";
 }): Promise<boolean> {
   const now = new Date();
   const nextAt = new Date(now.getTime() + input.intervalHours * 60 * 60 * 1000);
@@ -171,14 +172,6 @@ async function recordReminderAttempt(input: {
     return false;
   }
 
-  if (!isPlausibleBrazilianPhone(input.phone)) {
-    await db
-      .update(homologacaoProcessosTable)
-      .set({ missingDetailsReminderLastStatus: "falhou", updatedAt: new Date() })
-      .where(eq(homologacaoProcessosTable.projectId, input.projectId));
-    return true;
-  }
-
   const text = buildHomologacaoDetailsReminder(
     input.technicianName,
     input.projectId,
@@ -186,6 +179,29 @@ async function recordReminderAttempt(input: {
     missingHomologacaoDetails(process),
     input.portalUrl,
   );
+
+  if (!isPlausibleBrazilianPhone(input.phone)) {
+    const error = "Telefone do técnico inválido. Corrija o número antes de tentar novamente.";
+    await db.insert(whatsappSendsTable).values({
+      projectId: input.projectId,
+      templateCode: "HML-MISSING",
+      targetType: "privado",
+      targetKind: "homologacao",
+      targetJid: input.phone,
+      targetLabel: `Privado — ${input.technicianName}`,
+      body: text,
+      status: "falhou",
+      error,
+      sentBy: input.sentBy ?? "system",
+    });
+    await db
+      .update(homologacaoProcessosTable)
+      .set({ missingDetailsReminderLastStatus: "falhou", updatedAt: new Date() })
+      .where(eq(homologacaoProcessosTable.projectId, input.projectId));
+    logger.warn({ projectId: input.projectId, error }, "Homologação reminder failed");
+    return true;
+  }
+
   const sent = await sendText(input.phone, text);
   await db.insert(whatsappSendsTable).values({
     projectId: input.projectId,
@@ -197,7 +213,7 @@ async function recordReminderAttempt(input: {
     body: text,
     status: sent.ok ? "enviado" : "falhou",
     error: sent.ok ? null : sent.error,
-    sentBy: "system",
+    sentBy: input.sentBy ?? "system",
   });
 
   const [currentProject] = await db
@@ -231,6 +247,142 @@ async function recordReminderAttempt(input: {
     logger.warn({ projectId: input.projectId, error: sent.error }, "Homologação reminder failed");
   }
   return true;
+}
+
+export type HomologacaoReminderRetryResult =
+  | { ok: true; status: "enviado" | "falhou"; error: string | null }
+  | {
+      ok: false;
+      reason: "not_found" | "not_failed" | "details_complete" | "no_technician" | "not_configured" | "cooldown" | "claimed";
+      message: string;
+      retryAt?: Date;
+    };
+
+export async function retryFailedHomologacaoDetailsReminder(
+  projectId: number,
+): Promise<HomologacaoReminderRetryResult> {
+  const [project] = await db
+    .select({
+      id: projectsTable.id,
+      clientName: projectsTable.clientName,
+      technicianId: projectsTable.homologacaoTechnicianId,
+    })
+    .from(projectsTable)
+    .where(eq(projectsTable.id, projectId))
+    .limit(1);
+  if (!project) {
+    return { ok: false, reason: "not_found", message: "Projeto não encontrado." };
+  }
+
+  const process = await getOrCreateProcess(projectId);
+  if (!process || process.missingDetailsReminderLastStatus !== "falhou") {
+    return {
+      ok: false,
+      reason: "not_failed",
+      message: "Só é possível tentar novamente após uma falha no último lembrete.",
+    };
+  }
+  if (missingHomologacaoDetails(process).length === 0) {
+    return {
+      ok: false,
+      reason: "details_complete",
+      message: "Os dados obrigatórios já foram preenchidos; nenhum lembrete é necessário.",
+    };
+  }
+  if (project.technicianId == null) {
+    return {
+      ok: false,
+      reason: "no_technician",
+      message: "Não há técnico atribuído a este projeto.",
+    };
+  }
+  if (!isWhatsAppConfigured()) {
+    return {
+      ok: false,
+      reason: "not_configured",
+      message: "O WhatsApp não está configurado no servidor.",
+    };
+  }
+
+  const settings = await getHomologacaoReminderSettings();
+  if (
+    !isHomologacaoReminderDue(
+      process.missingDetailsReminderLastAttemptAt,
+      process.missingDetailsReminderNextAt,
+      settings.intervalHours,
+    )
+  ) {
+    const retryAt = process.missingDetailsReminderNextAt
+      ?? (process.missingDetailsReminderLastAttemptAt
+        ? new Date(process.missingDetailsReminderLastAttemptAt.getTime() + settings.intervalHours * 60 * 60 * 1000)
+        : undefined);
+    return {
+      ok: false,
+      reason: "cooldown",
+      message: "Aguarde o fim do intervalo configurado antes de tentar novamente.",
+      ...(retryAt ? { retryAt } : {}),
+    };
+  }
+
+  const [technician] = await db
+    .select({
+      id: homologacaoTechniciansTable.id,
+      name: homologacaoTechniciansTable.name,
+      phone: homologacaoTechniciansTable.phone,
+    })
+    .from(homologacaoTechniciansTable)
+    .where(eq(homologacaoTechniciansTable.id, project.technicianId))
+    .limit(1);
+  if (!technician?.phone) {
+    return {
+      ok: false,
+      reason: "no_technician",
+      message: "O técnico atribuído não tem telefone cadastrado.",
+    };
+  }
+
+  const attempted = await recordReminderAttempt({
+    projectId,
+    technicianId: technician.id,
+    technicianName: technician.name,
+    phone: technician.phone,
+    clientName: project.clientName,
+    portalUrl: getPortalUrl(),
+    intervalHours: settings.intervalHours,
+    sentBy: "admin",
+  });
+  if (!attempted) {
+    return {
+      ok: false,
+      reason: "claimed",
+      message: "O lembrete mudou ou já está sendo processado. Atualize a ficha e tente novamente se ainda houver falha.",
+    };
+  }
+
+  const [[updatedProcess], [latestSend]] = await Promise.all([
+    db
+      .select({ status: homologacaoProcessosTable.missingDetailsReminderLastStatus })
+      .from(homologacaoProcessosTable)
+      .where(eq(homologacaoProcessosTable.projectId, projectId))
+      .limit(1),
+    db
+      .select({ error: whatsappSendsTable.error })
+      .from(whatsappSendsTable)
+      .where(
+        and(
+          eq(whatsappSendsTable.projectId, projectId),
+          eq(whatsappSendsTable.templateCode, "HML-MISSING"),
+          eq(whatsappSendsTable.targetKind, "homologacao"),
+        ),
+      )
+      .orderBy(sql`${whatsappSendsTable.createdAt} DESC, ${whatsappSendsTable.id} DESC`)
+      .limit(1),
+  ]);
+  return {
+    ok: true,
+    status: updatedProcess?.status === "enviado" ? "enviado" : "falhou",
+    error: latestSend?.error ?? null,
+  };
 }
 
 async function scheduleFirstReminder(

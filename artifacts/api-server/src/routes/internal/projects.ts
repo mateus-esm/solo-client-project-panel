@@ -21,9 +21,10 @@ import {
   clientIntakeSubmissionsTable,
   projectAccessEmailsTable,
   paymentsTable,
+  whatsappSendsTable,
   type PipelineStage,
 } from "@workspace/db/schema";
-import { eq, and, asc, sql, inArray } from "drizzle-orm";
+import { eq, and, asc, desc, sql, inArray } from "drizzle-orm";
 import { z } from "zod/v4";
 import { logger } from "../../lib/logger";
 import { stepCompletionPercent } from "../../lib/jestor";
@@ -41,6 +42,7 @@ import {
 import { ensureClientIntakeDocuments } from "../../lib/client-intake";
 import {
   getHomologacaoReminderSettings,
+  retryFailedHomologacaoDetailsReminder,
   updateHomologacaoReminderInterval,
 } from "../../lib/homologacao-reminders";
 import {
@@ -529,6 +531,18 @@ router.get("/projects/:id/processo", async (req, res) => {
       return;
     }
     const processo = await getOrCreateProcesso(id);
+    const [lastReminderSend] = processo?.missingDetailsReminderLastStatus === "falhou"
+      ? await db
+          .select({ error: whatsappSendsTable.error })
+          .from(whatsappSendsTable)
+          .where(and(
+            eq(whatsappSendsTable.projectId, id),
+            eq(whatsappSendsTable.templateCode, "HML-MISSING"),
+            eq(whatsappSendsTable.targetKind, "homologacao"),
+          ))
+          .orderBy(desc(whatsappSendsTable.createdAt), desc(whatsappSendsTable.id))
+          .limit(1)
+      : [];
     res.json({
       ...processo,
       reminder: processo
@@ -538,11 +552,41 @@ router.get("/projects/:id/processo", async (req, res) => {
             lastSentAt: processo.missingDetailsReminderLastSentAt,
             nextAt: processo.missingDetailsReminderNextAt,
             lastStatus: processo.missingDetailsReminderLastStatus,
+            lastError: lastReminderSend?.error ?? null,
           }
         : null,
     });
   } catch (err) {
     req.log.error({ err }, "Failed to get processo (internal)");
+    res.status(500).json({ message: "Internal server error" });
+  }
+});
+
+router.post("/projects/:id/processo/reminder/retry", async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id < 1) {
+    res.status(400).json({ message: "ID de projeto inválido." });
+    return;
+  }
+  try {
+    const result = await retryFailedHomologacaoDetailsReminder(id);
+    if (!result.ok) {
+      const statusCode = result.reason === "not_found"
+        ? 404
+        : result.reason === "cooldown"
+          ? 429
+          : result.reason === "not_configured"
+            ? 503
+            : 409;
+      res.status(statusCode).json({
+        message: result.message,
+        retryAt: result.retryAt?.toISOString() ?? null,
+      });
+      return;
+    }
+    res.json({ status: result.status, error: result.error });
+  } catch (err) {
+    req.log.error({ err, projectId: id }, "Failed to retry homologacao reminder");
     res.status(500).json({ message: "Internal server error" });
   }
 });
