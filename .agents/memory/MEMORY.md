@@ -6,3 +6,4 @@
 - [User operates in production](prod-first-user.md) — user works daily in the published app; debug reports against the prod DB/logs, and remind them fixes need Publish.
 - [DB migrations workflow](db-migrations.md) — drizzle-kit push hangs on an interactive prompt; apply DDL via psql "$DATABASE_URL" AND add a matching lib/db/migrations/*.sql file.
 - [Client intake invitations](client-intake-invitations.md) — scope form invitations to a project at OTP login; a shared email can otherwise land in the wrong project.
+- [Payment settlement semantics](payment-settlement-semantics.md) — card purchases count as received in full; direct installment plans count monthly receipts as they arrive.

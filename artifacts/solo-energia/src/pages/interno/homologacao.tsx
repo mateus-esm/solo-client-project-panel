@@ -1,40 +1,34 @@
+import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "wouter";
-import { FileCheck2, Zap, MapPin, ExternalLink } from "lucide-react";
+import { AlertCircle, CheckCircle2, ExternalLink, FileCheck2, MapPin, Search, Wallet, Zap } from "lucide-react";
 import { InternalLayout } from "@/components/internal-layout";
-import { ChecklistGroups } from "@/components/checklist-groups";
-import {
-  Accordion,
-  AccordionContent,
-  AccordionItem,
-  AccordionTrigger,
-} from "@/components/ui/accordion";
-import { api, type ChecklistItem, type InternalProject } from "@/lib/internal-api";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { api, formatBRL, STAGE_LABELS, type InternalProject, type Technician } from "@/lib/internal-api";
 
-function ProjectChecklist({ projectId }: { projectId: number }) {
-  const queryKey = ["internal-checklist", projectId];
-  const { data: items, isLoading } = useQuery<ChecklistItem[]>({
-    queryKey,
-    queryFn: () => api.get<ChecklistItem[]>(`/internal/projects/${projectId}/checklist`),
-  });
+const ALL = "__all__";
+const PAID = "__paid__";
+const UNPAID = "__unpaid__";
 
-  if (isLoading) {
-    return <div className="h-32 bg-background/50 rounded-2xl animate-pulse" />;
-  }
+function subStageLabel(project: InternalProject) {
+  const raw = project.subStage?.replace(/^homologacao_/, "").replaceAll("_", " ");
+  if (!raw) return STAGE_LABELS[project.stage] ?? project.stage;
+  return raw.replace(/\b\w/g, (letter) => letter.toLocaleUpperCase("pt-BR"));
+}
 
-  return (
-    <ChecklistGroups
-      projectId={projectId}
-      stage="projeto_homologacao"
-      groupSlugPrefix="homologacao_"
-      items={(items ?? []).filter((i) => i.checklistSlug.startsWith("homologacao_"))}
-      invalidateKeys={[queryKey]}
-    />
-  );
+function paidClass(paid: boolean) {
+  return paid
+    ? "border-green-500/30 bg-green-500/10 text-green-400"
+    : "border-amber-500/30 bg-amber-500/10 text-amber-300";
 }
 
 export default function HomologacaoPage() {
-  const { data: projects, isLoading } = useQuery<InternalProject[]>({
+  const [search, setSearch] = useState("");
+  const [paymentFilter, setPaymentFilter] = useState(ALL);
+  const { data: projects, isLoading, error, refetch } = useQuery<InternalProject[]>({
     queryKey: ["internal-projects", "homologacao"],
     queryFn: async () => {
       // Homologação is now a set of sub-etapas inside the merged macro stage.
@@ -44,6 +38,31 @@ export default function HomologacaoPage() {
       return projects.filter((p) => (p.subStage ?? "").startsWith("homologacao_"));
     },
   });
+  const { data: technicians } = useQuery<Technician[]>({
+    queryKey: ["internal-technicians"],
+    queryFn: () => api.get<Technician[]>("/internal/technicians"),
+  });
+  const technicianName = useMemo(
+    () => new Map((technicians ?? []).map((tech) => [tech.id, tech.name])),
+    [technicians],
+  );
+  const visibleProjects = (projects ?? []).filter((project) => {
+    const query = search.trim().toLocaleLowerCase("pt-BR");
+    const matchesSearch = !query || [
+      project.clientName,
+      project.city,
+      project.state,
+      technicianName.get(project.homologacaoTechnicianId ?? -1),
+    ].some((value) => value?.toLocaleLowerCase("pt-BR").includes(query));
+    const matchesPayment = paymentFilter === ALL
+      || (paymentFilter === PAID && project.homologacaoPago)
+      || (paymentFilter === UNPAID && !project.homologacaoPago);
+    return matchesSearch && matchesPayment;
+  });
+  const paid = (projects ?? []).filter((project) => project.homologacaoPago);
+  const unpaid = (projects ?? []).filter((project) => !project.homologacaoPago);
+  const paidTotal = paid.reduce((total, project) => total + (project.homologacaoValor ?? 0), 0);
+  const dueTotal = unpaid.reduce((total, project) => total + (project.homologacaoValor ?? 0), 0);
 
   return (
     <InternalLayout>
@@ -56,48 +75,100 @@ export default function HomologacaoPage() {
         </p>
       </div>
 
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-5">
+        <button type="button" onClick={() => setPaymentFilter(ALL)} className="text-left bg-card border border-white/5 rounded-2xl p-4 hover:border-primary/30 transition-colors">
+          <p className="text-xs text-muted-foreground">Projetos em homologação</p>
+          <p className="text-xl font-semibold text-foreground mt-1">{projects?.length ?? 0}</p>
+        </button>
+        <button type="button" onClick={() => setPaymentFilter(PAID)} className="text-left bg-card border border-white/5 rounded-2xl p-4 hover:border-green-500/30 transition-colors">
+          <p className="text-xs text-muted-foreground flex items-center gap-1.5"><CheckCircle2 className="w-3.5 h-3.5 text-green-400" /> Homologações pagas</p>
+          <p className="text-xl font-semibold text-foreground mt-1">{paid.length}</p>
+          <p className="text-xs text-muted-foreground mt-0.5">{formatBRL(paidTotal)}</p>
+        </button>
+        <button type="button" onClick={() => setPaymentFilter(UNPAID)} className="text-left bg-card border border-white/5 rounded-2xl p-4 hover:border-amber-500/30 transition-colors">
+          <p className="text-xs text-muted-foreground flex items-center gap-1.5"><Wallet className="w-3.5 h-3.5 text-amber-300" /> Aguardando pagamento</p>
+          <p className="text-xl font-semibold text-foreground mt-1">{unpaid.length}</p>
+          <p className="text-xs text-muted-foreground mt-0.5">{formatBRL(dueTotal)}</p>
+        </button>
+      </div>
+
+      <div className="flex flex-col sm:flex-row gap-2 mb-4">
+        <div className="relative flex-1">
+          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+          <Input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Buscar cliente, cidade ou técnico" className="pl-9" aria-label="Buscar projetos de homologação" />
+        </div>
+        <Select value={paymentFilter} onValueChange={setPaymentFilter}>
+          <SelectTrigger className="w-full sm:w-52"><SelectValue placeholder="Pagamento" /></SelectTrigger>
+          <SelectContent>
+            <SelectItem value={ALL}>Todos os pagamentos</SelectItem>
+            <SelectItem value={PAID}>Pagos</SelectItem>
+            <SelectItem value={UNPAID}>Não pagos</SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
+
       {isLoading ? (
         <div className="space-y-3">
           {[1, 2, 3].map((i) => (
             <div key={i} className="h-16 bg-card rounded-2xl border border-white/5 animate-pulse" />
           ))}
         </div>
-      ) : (projects ?? []).length === 0 ? (
+      ) : error ? (
+        <div className="border border-dashed border-destructive/30 rounded-3xl p-10 text-center">
+          <AlertCircle className="w-7 h-7 text-destructive mx-auto mb-2" />
+          <p className="text-sm text-muted-foreground mb-3">Não foi possível carregar os projetos de homologação.</p>
+          <Button variant="outline" size="sm" onClick={() => refetch()}>Tentar novamente</Button>
+        </div>
+      ) : visibleProjects.length === 0 ? (
         <div className="border border-dashed border-white/10 rounded-3xl p-12 text-center">
-          <p className="text-muted-foreground">Nenhum projeto em homologação.</p>
+          <p className="text-muted-foreground">{projects?.length ? "Nenhum projeto corresponde aos filtros." : "Nenhum projeto em homologação."}</p>
         </div>
       ) : (
-        <Accordion type="multiple" className="space-y-3">
-          {(projects ?? []).map((p) => (
-            <AccordionItem
-              key={p.id}
-              value={String(p.id)}
-              className="bg-card border border-white/5 rounded-2xl px-5 border-b"
-            >
-              <AccordionTrigger className="hover:no-underline">
-                <div className="flex flex-col md:flex-row md:items-center gap-1 md:gap-4 text-left">
-                  <span className="text-foreground font-medium">{p.clientName}</span>
-                  <span className="flex items-center gap-3 text-xs text-muted-foreground">
-                    <span className="flex items-center gap-1">
-                      <Zap className="w-3 h-3 text-primary" /> {p.systemPower} kWp
-                    </span>
-                    <span className="flex items-center gap-1">
-                      <MapPin className="w-3 h-3" /> {p.city}/{p.state}
-                    </span>
-                  </span>
-                </div>
-              </AccordionTrigger>
-              <AccordionContent className="pb-5">
-                <ProjectChecklist projectId={p.id} />
-                <Link href={`/interno/projetos/${p.id}`}>
-                  <span className="inline-flex items-center gap-1 text-xs text-primary hover:underline mt-4 cursor-pointer">
-                    Abrir projeto completo <ExternalLink className="w-3 h-3" />
-                  </span>
-                </Link>
-              </AccordionContent>
-            </AccordionItem>
-          ))}
-        </Accordion>
+        <div className="bg-card border border-white/5 rounded-2xl overflow-hidden">
+          <div className="px-4 py-3 border-b border-white/5 text-xs text-muted-foreground">
+            Exibindo {visibleProjects.length} de {projects?.length ?? 0} projetos
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b border-white/5 text-left text-xs text-muted-foreground">
+                  <th className="px-4 py-3 font-medium">Projeto / cliente</th>
+                  <th className="px-4 py-3 font-medium">Etapa</th>
+                  <th className="px-4 py-3 font-medium">Técnico</th>
+                  <th className="px-4 py-3 font-medium">Valor</th>
+                  <th className="px-4 py-3 font-medium">Forma de pagamento</th>
+                  <th className="px-4 py-3 font-medium">Pagamento</th>
+                  <th className="px-4 py-3 font-medium">Projeto</th>
+                </tr>
+              </thead>
+              <tbody>
+                {visibleProjects.map((p) => (
+                  <tr key={p.id} className="border-b border-white/5 last:border-0 hover:bg-white/5">
+                    <td className="px-4 py-3">
+                      <p className="font-medium text-foreground">{p.clientName}</p>
+                      <p className="text-xs text-muted-foreground flex items-center gap-2 mt-1">
+                        <span>{p.systemPower} kWp</span><span>·</span><span><MapPin className="inline w-3 h-3 mr-1" />{p.city}/{p.state}</span>
+                      </p>
+                    </td>
+                    <td className="px-4 py-3">
+                      <Badge variant="secondary">{subStageLabel(p)}</Badge>
+                      <p className="text-[11px] text-muted-foreground mt-1">{STAGE_LABELS[p.stage] ?? p.stage}</p>
+                    </td>
+                    <td className="px-4 py-3 text-muted-foreground">{technicianName.get(p.homologacaoTechnicianId ?? -1) ?? "Não atribuído"}</td>
+                    <td className="px-4 py-3 text-foreground">{formatBRL(p.homologacaoValor)}</td>
+                    <td className="px-4 py-3 text-muted-foreground">{p.homologacaoFormaPagamento || "—"}</td>
+                    <td className="px-4 py-3"><Badge variant="outline" className={paidClass(p.homologacaoPago)}>{p.homologacaoPago ? "Pago" : "Pendente"}</Badge></td>
+                    <td className="px-4 py-3">
+                      <Link href={`/interno/projetos/${p.id}`} className="inline-flex items-center gap-1 text-xs text-primary hover:underline">
+                        Abrir <ExternalLink className="w-3 h-3" />
+                      </Link>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
       )}
     </InternalLayout>
   );

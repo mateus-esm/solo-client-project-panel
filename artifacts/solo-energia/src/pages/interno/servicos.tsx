@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Plus, Trash2 } from "lucide-react";
+import { CheckCircle2, CircleDollarSign, Plus, Search, Trash2 } from "lucide-react";
 import { InternalLayout } from "@/components/internal-layout";
 import { ServicoFormDialog } from "@/components/servico-form";
 import { Button } from "@/components/ui/button";
@@ -21,8 +21,11 @@ import {
   type InternalProject,
   type ServiceItem,
 } from "@/lib/internal-api";
+import { Input } from "@/components/ui/input";
 
 const ALL = "__all__";
+const PAID = "__paid__";
+const UNPAID = "__unpaid__";
 
 function statusVariant(status: string) {
   if (status === "Concluído") return "default" as const;
@@ -40,6 +43,7 @@ function pagamentoClass(status: string) {
 export default function ServicosPage() {
   const [statusFilter, setStatusFilter] = useState<string>(ALL);
   const [pagamentoFilter, setPagamentoFilter] = useState<string>(ALL);
+  const [search, setSearch] = useState("");
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editing, setEditing] = useState<ServiceItem | null>(null);
   const queryClient = useQueryClient();
@@ -58,10 +62,20 @@ export default function ServicosPage() {
   const projectName = (id: number | null) =>
     id == null ? "—" : (projects ?? []).find((p) => p.id === id)?.clientName ?? `#${id}`;
 
-  const filtered = (services ?? []).filter(
+  const matchedServices = (services ?? []).filter((s) => {
+    const query = search.trim().toLocaleLowerCase("pt-BR");
+    if (!query) return true;
+    return [s.name, s.tipoServico, projectName(s.projectId), s.equipeExecucao, s.responsavelEmail]
+      .some((value) => value?.toLocaleLowerCase("pt-BR").includes(query));
+  });
+
+  const filtered = matchedServices.filter(
     (s) =>
       (statusFilter === ALL || s.status === statusFilter) &&
-      (pagamentoFilter === ALL || s.statusPagamento === pagamentoFilter),
+      (pagamentoFilter === ALL ||
+        (pagamentoFilter === PAID && (s.pagamentoRealizado || s.statusPagamento === "Pago")) ||
+        (pagamentoFilter === UNPAID && !s.pagamentoRealizado && s.statusPagamento !== "Pago") ||
+        (pagamentoFilter !== PAID && pagamentoFilter !== UNPAID && s.statusPagamento === pagamentoFilter)),
   );
 
   const openNew = () => {
@@ -73,6 +87,10 @@ export default function ServicosPage() {
     setEditing(service);
     setDialogOpen(true);
   };
+
+  const paidServices = (services ?? []).filter((s) => s.pagamentoRealizado || s.statusPagamento === "Pago");
+  const pendingServices = (services ?? []).filter((s) => !s.pagamentoRealizado && s.statusPagamento !== "Pago");
+  const paidAmount = paidServices.reduce((sum, s) => sum + (s.valorFechado ?? s.valorServico ?? 0), 0);
 
   const deleteService = useMutation({
     mutationFn: (id: number) => api.del(`/internal/services/${id}`),
@@ -96,6 +114,16 @@ export default function ServicosPage() {
           </p>
         </div>
         <div className="flex gap-2 flex-wrap">
+          <div className="relative min-w-56 flex-1 md:flex-none">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+            <Input
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              placeholder="Buscar serviço, projeto ou equipe"
+              className="h-9 pl-9 w-full md:w-64"
+              aria-label="Buscar serviços"
+            />
+          </div>
           <Select value={statusFilter} onValueChange={setStatusFilter}>
             <SelectTrigger className="w-40 h-9">
               <SelectValue placeholder="Status" />
@@ -115,7 +143,9 @@ export default function ServicosPage() {
             </SelectTrigger>
             <SelectContent>
               <SelectItem value={ALL}>Todos os pagamentos</SelectItem>
-              {SERVICE_STATUS_PAGAMENTO.map((s) => (
+              <SelectItem value={PAID}>Pagos</SelectItem>
+              <SelectItem value={UNPAID}>Não pagos</SelectItem>
+              {SERVICE_STATUS_PAGAMENTO.filter((s) => s !== "Pago").map((s) => (
                 <SelectItem key={s} value={s}>
                   {s}
                 </SelectItem>
@@ -126,6 +156,35 @@ export default function ServicosPage() {
             <Plus className="w-4 h-4 mr-2" /> Novo Serviço
           </Button>
         </div>
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-5">
+        <button
+          type="button"
+          onClick={() => { setStatusFilter(ALL); setPagamentoFilter(ALL); }}
+          className="text-left bg-card border border-white/5 rounded-2xl p-4 hover:border-primary/30 transition-colors"
+        >
+          <p className="text-xs text-muted-foreground">Serviços cadastrados</p>
+          <p className="text-xl font-semibold text-foreground mt-1">{services?.length ?? 0}</p>
+        </button>
+        <button
+          type="button"
+          onClick={() => { setStatusFilter(ALL); setPagamentoFilter(PAID); }}
+          className="text-left bg-card border border-white/5 rounded-2xl p-4 hover:border-green-500/30 transition-colors"
+        >
+          <p className="text-xs text-muted-foreground flex items-center gap-1.5"><CheckCircle2 className="w-3.5 h-3.5 text-green-400" /> Pagos</p>
+          <p className="text-xl font-semibold text-foreground mt-1">{paidServices.length}</p>
+          <p className="text-xs text-muted-foreground mt-0.5">{formatBRL(paidAmount)} registrados</p>
+        </button>
+        <button
+          type="button"
+          onClick={() => { setStatusFilter(ALL); setPagamentoFilter(UNPAID); }}
+          className="text-left bg-card border border-white/5 rounded-2xl p-4 hover:border-yellow-500/30 transition-colors"
+        >
+          <p className="text-xs text-muted-foreground flex items-center gap-1.5"><CircleDollarSign className="w-3.5 h-3.5 text-yellow-400" /> Não pagos</p>
+          <p className="text-xl font-semibold text-foreground mt-1">{pendingServices.length}</p>
+          <p className="text-xs text-muted-foreground mt-0.5">Aguardando pagamento</p>
+        </button>
       </div>
 
       {isLoading ? (
