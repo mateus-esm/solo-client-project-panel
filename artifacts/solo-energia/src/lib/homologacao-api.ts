@@ -52,6 +52,7 @@ export interface Processo {
     nextAt: string | null;
     lastStatus: string | null;
     lastError: string | null;
+    waitingForWindow: boolean;
   };
   updatedAt: string;
 }

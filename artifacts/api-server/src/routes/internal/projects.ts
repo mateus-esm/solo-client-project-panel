@@ -50,7 +50,10 @@ import {
   retryFailedHomologacaoDetailsReminder,
   updateHomologacaoReminderSettings,
 } from "../../lib/homologacao-reminders";
-import { isValidHomologacaoReminderTimeZone } from "../../lib/homologacao-details";
+import {
+  isValidHomologacaoReminderTimeZone,
+  missingHomologacaoDetails,
+} from "../../lib/homologacao-details";
 import {
   homologacaoAprovada,
   comprasGateError,
@@ -610,7 +613,13 @@ router.patch("/homologacao/reminder-settings", async (req, res) => {
 router.get("/projects/:id/processo", async (req, res) => {
   try {
     const id = parseInt(req.params.id, 10);
-    const [project] = await db.select({ id: projectsTable.id }).from(projectsTable).where(eq(projectsTable.id, id));
+    const [project] = await db
+      .select({
+        id: projectsTable.id,
+        technicianId: projectsTable.homologacaoTechnicianId,
+      })
+      .from(projectsTable)
+      .where(eq(projectsTable.id, id));
     if (!project) {
       res.status(404).json({ message: "Projeto não encontrado" });
       return;
@@ -638,6 +647,13 @@ router.get("/projects/:id/processo", async (req, res) => {
             nextAt: processo.missingDetailsReminderNextAt,
             lastStatus: processo.missingDetailsReminderLastStatus,
             lastError: lastReminderSend?.error ?? null,
+            waitingForWindow: Boolean(
+              processo.missingDetailsReminderWaitingForWindow
+              && processo.missingDetailsReminderNextAt
+              && processo.missingDetailsReminderNextAt.getTime() > Date.now()
+              && processo.missingDetailsReminderTechnicianId === project.technicianId
+              && missingHomologacaoDetails(processo).length > 0,
+            ),
           }
         : null,
     });

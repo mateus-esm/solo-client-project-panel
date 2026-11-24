@@ -75,6 +75,7 @@ export async function updateHomologacaoReminderSettings(
         ${homologacaoProcessosTable.missingDetailsReminderLastAttemptAt},
         ${now}
       ) + (${values.intervalHours} * interval '1 hour')`,
+      missingDetailsReminderWaitingForWindow: false,
       updatedAt: now,
     })
     .where(and(
@@ -91,7 +92,11 @@ async function deferReminderUntilAllowedWindow(
 ): Promise<void> {
   await db
     .update(homologacaoProcessosTable)
-    .set({ missingDetailsReminderNextAt: nextAt, updatedAt: new Date() })
+    .set({
+      missingDetailsReminderNextAt: nextAt,
+      missingDetailsReminderWaitingForWindow: true,
+      updatedAt: new Date(),
+    })
     .where(and(
       eq(homologacaoProcessosTable.projectId, projectId),
       eq(homologacaoProcessosTable.missingDetailsReminderTechnicianId, technicianId),
@@ -151,6 +156,7 @@ async function recordReminderAttempt(input: {
       missingDetailsReminderTechnicianId: input.technicianId,
       missingDetailsReminderLastAttemptAt: now,
       missingDetailsReminderNextAt: nextAt,
+      missingDetailsReminderWaitingForWindow: false,
       missingDetailsReminderLastStatus: "enviando",
       updatedAt: now,
     })
@@ -467,8 +473,10 @@ export async function runHomologacaoDetailsReminders(): Promise<number> {
     .set({
       missingDetailsReminderTechnicianId: null,
       missingDetailsReminderNextAt: null,
+      missingDetailsReminderWaitingForWindow: false,
       missingDetailsReminderLastStatus: sql`CASE
         WHEN ${homologacaoProcessosTable.missingDetailsReminderLastStatus} = 'agendado'
+          OR ${homologacaoProcessosTable.missingDetailsReminderWaitingForWindow}
         THEN 'cancelado'
         ELSE ${homologacaoProcessosTable.missingDetailsReminderLastStatus}
       END`,
@@ -493,8 +501,10 @@ export async function runHomologacaoDetailsReminders(): Promise<number> {
         .set({
           missingDetailsReminderTechnicianId: null,
           missingDetailsReminderNextAt: null,
+          missingDetailsReminderWaitingForWindow: false,
           missingDetailsReminderLastStatus: sql`CASE
             WHEN ${homologacaoProcessosTable.missingDetailsReminderLastStatus} = 'agendado'
+              OR ${homologacaoProcessosTable.missingDetailsReminderWaitingForWindow}
             THEN 'concluido'
             ELSE ${homologacaoProcessosTable.missingDetailsReminderLastStatus}
           END`,

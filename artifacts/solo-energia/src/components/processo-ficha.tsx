@@ -47,6 +47,7 @@ export function ProcessoFicha({
   const { data: processo, isLoading } = useQuery<Processo>({
     queryKey,
     queryFn: () => homologacaoGet<Processo>(basePath),
+    refetchInterval: isAdminView ? 30_000 : false,
   });
   const { data: reminderSettings } = useQuery<{
     intervalHours: number;
@@ -68,10 +69,13 @@ export function ProcessoFicha({
     setAllowedDaysDraft(reminderSettings.allowedDays);
   }, [reminderSettings]);
   useEffect(() => {
-    if (!isAdminView || processo?.reminder?.lastStatus !== "falhou") return;
+    if (
+      !isAdminView
+      || (processo?.reminder?.lastStatus !== "falhou" && !processo?.reminder?.waitingForWindow)
+    ) return;
     const timer = window.setInterval(() => setNowMs(Date.now()), 1_000);
     return () => window.clearInterval(timer);
-  }, [isAdminView, processo?.reminder?.lastStatus]);
+  }, [isAdminView, processo?.reminder?.lastStatus, processo?.reminder?.waitingForWindow]);
   useEffect(() => {
     if (hashNavigated.current || isLoading || !processo || !window.location.hash) return;
     const targetId = decodeURIComponent(window.location.hash.slice(1));
@@ -196,6 +200,19 @@ export function ProcessoFicha({
   const reminder = merged.reminder;
   const formatTimestamp = (value?: string | null) =>
     value ? new Date(value).toLocaleString("pt-BR") : "—";
+  const formatTimestampInTimeZone = (value: string, timeZone: string) =>
+    new Intl.DateTimeFormat("pt-BR", {
+      dateStyle: "short",
+      timeStyle: "short",
+      timeZone,
+    }).format(new Date(value));
+  const waitingForReminderWindow = Boolean(
+    reminder?.waitingForWindow
+    && reminder.nextAt
+    && Date.parse(reminder.nextAt) > nowMs
+    && missingDetails.length > 0
+    && reminder.technicianId != null,
+  );
   const retryAtCandidates = [
     reminder?.nextAt ? Date.parse(reminder.nextAt) : Number.NaN,
     reminder?.lastAttemptAt && reminderSettings
@@ -256,6 +273,16 @@ export function ProcessoFicha({
             <p className="text-xs text-muted-foreground mt-1">
               Próximo lembrete: {formatTimestamp(reminder?.nextAt)}
             </p>
+            {waitingForReminderWindow && reminder?.nextAt && reminderSettings && (
+              <p
+                className="mt-2 text-xs text-muted-foreground"
+                data-testid={`text-reminder-window-wait-${projectId}`}
+              >
+                O lembrete venceu fora dos dias ou horários permitidos. Próxima janela:{" "}
+                {formatTimestampInTimeZone(reminder.nextAt, reminderSettings.timeZone)}{" "}
+                ({reminderSettings.timeZone}).
+              </p>
+            )}
             {reminder?.lastStatus === "falhou" && (
               <>
                 <p className="mt-2 text-xs text-destructive" data-testid={`text-reminder-error-${projectId}`}>

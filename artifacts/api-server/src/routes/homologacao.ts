@@ -467,8 +467,10 @@ router.patch("/homologacao/projects/:id/processo", requireHomologacao, async (re
         .set({
           missingDetailsReminderTechnicianId: null,
           missingDetailsReminderNextAt: null,
+          missingDetailsReminderWaitingForWindow: false,
           missingDetailsReminderLastStatus: sql`CASE
             WHEN ${homologacaoProcessosTable.missingDetailsReminderLastStatus} = 'agendado'
+              OR ${homologacaoProcessosTable.missingDetailsReminderWaitingForWindow}
             THEN 'concluido'
             ELSE ${homologacaoProcessosTable.missingDetailsReminderLastStatus}
           END`,

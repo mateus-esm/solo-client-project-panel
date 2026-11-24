@@ -60,6 +60,7 @@ export const homologacaoProcessosTable = pgTable("homologacao_processos", {
   missingDetailsReminderLastAttemptAt: timestamp("missing_details_reminder_last_attempt_at"),
   missingDetailsReminderLastSentAt: timestamp("missing_details_reminder_last_sent_at"),
   missingDetailsReminderNextAt: timestamp("missing_details_reminder_next_at"),
+  missingDetailsReminderWaitingForWindow: boolean("missing_details_reminder_waiting_for_window").notNull().default(false),
   missingDetailsReminderLastStatus: text("missing_details_reminder_last_status"),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
   createdAt: timestamp("created_at").defaultNow().notNull(),

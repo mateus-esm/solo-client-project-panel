@@ -191,14 +191,23 @@ describe("manual homologação reminder retries", () => {
 
   it("sends only once when two admin retries race for the same reminder", async () => {
     await prepareDueReminder(firstTechnicianId);
+    await db
+      .update(homologacaoProcessosTable)
+      .set({ missingDetailsReminderWaitingForWindow: true })
+      .where(eq(homologacaoProcessosTable.projectId, projectId));
 
     const results = await Promise.all([
       retryFailedHomologacaoDetailsReminder(projectId),
       retryFailedHomologacaoDetailsReminder(projectId),
     ]);
+    const [process] = await db
+      .select({ waitingForWindow: homologacaoProcessosTable.missingDetailsReminderWaitingForWindow })
+      .from(homologacaoProcessosTable)
+      .where(eq(homologacaoProcessosTable.projectId, projectId));
 
     expect(results.filter((result) => result.ok)).toHaveLength(1);
     expect(vi.mocked(sendText)).toHaveBeenCalledTimes(1);
+    expect(process.waitingForWindow).toBe(false);
     expect(await getReminderSends()).toHaveLength(1);
   });
 
