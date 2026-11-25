@@ -14,6 +14,7 @@ import {
   ChevronUp,
   Loader2,
   NotebookPen,
+  Download,
 } from "lucide-react";
 import { HomologacaoLayout } from "@/components/homologacao-layout";
 import { ProcessoFicha } from "@/components/processo-ficha";
@@ -57,6 +58,14 @@ interface ProjectDetail {
   documents: Document[];
   services: Service[];
   clientIntake: { status: string; data: Record<string, string | undefined> } | null;
+  contract: {
+    id: number;
+    status: string;
+    content: string;
+    signerName: string | null;
+    signedAt: string | null;
+  } | null;
+  contractAccepted: boolean;
 }
 
 // ─── Fetch helpers ─────────────────────────────────────────────────────────────
@@ -93,6 +102,18 @@ async function patchChecklistItem(itemId: number, done: boolean, doneBy?: string
   });
   if (!res.ok) throw new Error("Erro ao atualizar item");
   return res.json();
+}
+
+async function signProjectContract(projectId: number, body: { fullName: string; cpf: string; confirm: true }) {
+  const res = await fetch(`/api/homologacao/projects/${projectId}/contract/sign`, {
+    method: "POST",
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.message ?? "Não foi possível assinar o contrato");
+  return data;
 }
 
 // ─── Sub-components ───────────────────────────────────────────────────────────
@@ -342,7 +363,7 @@ function ClientIntakePanel({ intake }: { intake: ProjectDetail["clientIntake"] }
   );
 }
 
-function DocumentsPanel({ documents }: { documents: Document[] }) {
+function DocumentsPanel({ documents, locked }: { documents: Document[]; locked: boolean }) {
   const required = documents.filter((d) => d.required);
   const optional = documents.filter((d) => !d.required);
 
@@ -357,11 +378,10 @@ function DocumentsPanel({ documents }: { documents: Document[] }) {
           {doc.fileUrl ? (
             <a
               href={doc.fileUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-xs text-primary hover:underline"
+              download={doc.name}
+              className="inline-flex items-center gap-1 text-xs text-primary hover:underline"
             >
-              Ver
+              <Download className="w-3.5 h-3.5" /> Baixar
             </a>
           ) : (
             <span className="text-xs text-muted-foreground">Pendente</span>
@@ -376,7 +396,9 @@ function DocumentsPanel({ documents }: { documents: Document[] }) {
       <h2 className="text-sm font-medium text-foreground flex items-center gap-2 mb-4">
         <FileText className="w-4 h-4 text-primary" /> Documentos
       </h2>
-      {documents.length === 0 ? (
+      {locked ? (
+        <p className="text-sm text-muted-foreground">Assine o contrato do serviço para liberar os arquivos do projeto.</p>
+      ) : documents.length === 0 ? (
         <p className="text-sm text-muted-foreground">Nenhum documento cadastrado.</p>
       ) : (
         <div className="space-y-2">
@@ -401,6 +423,62 @@ function DocumentsPanel({ documents }: { documents: Document[] }) {
             </>
           )}
         </div>
+      )}
+    </div>
+  );
+}
+
+function HomologacaoContractPanel({
+  projectId,
+  contract,
+  accepted,
+  onSigned,
+}: {
+  projectId: number;
+  contract: ProjectDetail["contract"];
+  accepted: boolean;
+  onSigned: () => void;
+}) {
+  const { toast } = useToast();
+  const [fullName, setFullName] = useState("");
+  const [cpf, setCpf] = useState("");
+  const [confirm, setConfirm] = useState(false);
+  const sign = useMutation({
+    mutationFn: () => signProjectContract(projectId, { fullName, cpf, confirm: true }),
+    onSuccess: () => {
+      onSigned();
+      toast({ title: "Contrato assinado", description: "Os arquivos do projeto foram liberados." });
+    },
+    onError: (err: Error) => toast({ title: "Erro ao assinar", description: err.message, variant: "destructive" }),
+  });
+
+  return (
+    <div className="bg-card border border-white/5 rounded-3xl p-6 mb-5">
+      <h2 className="text-sm font-medium text-foreground mb-2">Contrato do serviço de homologação</h2>
+      {accepted ? (
+        <p className="text-sm text-emerald-400">Contrato assinado por {contract?.signerName ?? "você"}. Os arquivos estão liberados para download.</p>
+      ) : !contract ? (
+        <p className="text-sm text-muted-foreground">O contrato ficará disponível aqui depois que a equipe administrativa preparar o aceite.</p>
+      ) : (
+        <>
+          <pre className="whitespace-pre-wrap max-h-72 overflow-y-auto rounded-xl bg-background/60 p-4 text-xs leading-relaxed text-muted-foreground">{contract.content}</pre>
+          <div className="grid md:grid-cols-2 gap-3 mt-4">
+            <input value={fullName} onChange={(e) => setFullName(e.target.value)} placeholder="Nome completo" autoComplete="name" className="bg-background border border-white/10 rounded-xl px-3 py-2 text-sm" />
+            <input value={cpf} onChange={(e) => setCpf(e.target.value)} placeholder="CPF" inputMode="numeric" autoComplete="off" className="bg-background border border-white/10 rounded-xl px-3 py-2 text-sm" />
+          </div>
+          <label className="flex items-start gap-2 mt-4 text-xs text-muted-foreground">
+            <input type="checkbox" checked={confirm} onChange={(e) => setConfirm(e.target.checked)} className="mt-0.5" />
+            Li e aceito as condições deste contrato e autorizo o registro da minha assinatura eletrônica.
+          </label>
+          <button
+            type="button"
+            disabled={!confirm || !fullName.trim() || !cpf.trim() || sign.isPending}
+            onClick={() => sign.mutate()}
+            className="mt-4 rounded-xl bg-primary px-4 py-2.5 text-sm font-medium text-primary-foreground disabled:opacity-50"
+          >
+            {sign.isPending ? "Registrando assinatura…" : "Assinar e liberar arquivos"}
+          </button>
+        </>
       )}
     </div>
   );
@@ -508,7 +586,7 @@ export default function HomologacaoProjetoPage() {
     );
   }
 
-  const { project, checklist, documents, services, clientIntake } = data;
+  const { project, checklist, documents, services, clientIntake, contract, contractAccepted } = data;
   // Homologação items now live under the merged macro stage — filter by group slug.
   const homoChecklist = checklist.filter((i) => i.checklistSlug.startsWith("homologacao_"));
   const deadline =
@@ -592,6 +670,13 @@ export default function HomologacaoProjetoPage() {
         </div>
       )}
 
+      <HomologacaoContractPanel
+        projectId={project.id}
+        contract={contract}
+        accepted={contractAccepted}
+        onSigned={invalidate}
+      />
+
       {/* Ficha do processo Enel */}
       <div className="mb-5">
         <ProcessoFicha
@@ -624,7 +709,7 @@ export default function HomologacaoProjetoPage() {
 
       {/* Documents */}
       <div className="mb-5">
-        <DocumentsPanel documents={documents} />
+        <DocumentsPanel documents={documents} locked={!contractAccepted} />
       </div>
 
       {/* Payments */}

@@ -14,6 +14,12 @@ export default function HomologacaoLoginPage() {
   const [loading, setLoading] = useState(false);
   const [, navigate] = useLocation();
   const queryClient = useQueryClient();
+  function getReturnTo() {
+    const next = new URLSearchParams(window.location.search).get("next");
+    return next?.startsWith("/homologacao/") && !next.startsWith("//")
+      ? next
+      : "/homologacao";
+  }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -32,7 +38,7 @@ export default function HomologacaoLoginPage() {
         return;
       }
       await queryClient.invalidateQueries({ queryKey: HOMOLOGACAO_AUTH_KEY });
-      navigate("/homologacao");
+      navigate(getReturnTo());
     } catch {
       setError("Erro de conexão. Tente novamente.");
     } finally {
@@ -55,7 +61,7 @@ export default function HomologacaoLoginPage() {
         return;
       }
       await queryClient.invalidateQueries({ queryKey: HOMOLOGACAO_AUTH_KEY });
-      navigate("/homologacao");
+      navigate(getReturnTo());
     } catch {
       setError("Erro de conexão. Tente novamente.");
     } finally {

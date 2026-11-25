@@ -107,13 +107,13 @@ function AdminGuard({ children }: { children: React.ReactNode }) {
 
 function HomologacaoGuard({ children }: { children: React.ReactNode }) {
   const { isAuthenticated, isLoading } = useHomologacaoAuth();
-  const [, navigate] = useLocation();
+  const [location, navigate] = useLocation();
 
   useEffect(() => {
     if (!isLoading && !isAuthenticated) {
-      navigate("/homologacao/login");
+      navigate(`/homologacao/login?next=${encodeURIComponent(location)}`);
     }
-  }, [isLoading, isAuthenticated, navigate]);
+  }, [isLoading, isAuthenticated, navigate, location]);
 
   if (isLoading) {
     return (

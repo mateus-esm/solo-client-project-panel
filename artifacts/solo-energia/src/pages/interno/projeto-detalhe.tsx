@@ -52,6 +52,7 @@ function HomologacaoAssignment({ project, invalidateKey }: { project: InternalPr
   const [valor, setValor] = useState(project.homologacaoValor != null ? String(project.homologacaoValor) : "");
   const [forma, setForma] = useState(project.homologacaoFormaPagamento ?? "");
   const [pix, setPix] = useState(project.homologacaoPix ?? "");
+  const [showAcceptanceMessage, setShowAcceptanceMessage] = useState(false);
 
   const patch = useMutation({
     mutationFn: (body: Record<string, unknown>) => api.patch(`/internal/projects/${project.id}`, body),
@@ -60,6 +61,16 @@ function HomologacaoAssignment({ project, invalidateKey }: { project: InternalPr
       toast({ title: "Homologação atualizada" });
     },
     onError: (err: Error) => toast({ title: "Erro", description: err.message, variant: "destructive" }),
+  });
+
+  const prepareAcceptance = useMutation({
+    mutationFn: () => api.post(`/internal/projects/${project.id}/homologacao-contract`, {}),
+    onSuccess: () => {
+      setShowAcceptanceMessage(true);
+      queryClient.invalidateQueries({ queryKey: invalidateKey });
+      toast({ title: "Contrato preparado", description: "Revise a mensagem e envie para o grupo de homologação." });
+    },
+    onError: (err: Error) => toast({ title: "Não foi possível preparar o aceite", description: err.message, variant: "destructive" }),
   });
 
   return (
@@ -108,6 +119,29 @@ function HomologacaoAssignment({ project, invalidateKey }: { project: InternalPr
           <Input value={pix} onChange={(e) => setPix(e.target.value)}
             onBlur={() => patch.mutate({ homologacaoPix: pix || null })} className="mt-1" />
         </div>
+      </div>
+      <div className="mt-5 border-t border-white/5 pt-4">
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={!project.homologacaoTechnicianId || prepareAcceptance.isPending}
+          onClick={() => prepareAcceptance.mutate()}
+        >
+          {prepareAcceptance.isPending ? "Preparando contrato…" : "Preparar aceite e avisar grupo"}
+        </Button>
+        <p className="text-[11px] text-muted-foreground mt-2">
+          O técnico verá a proposta após entrar no portal; os arquivos só serão liberados depois da assinatura.
+        </p>
+        {showAcceptanceMessage && (
+          <div className="mt-4">
+            <NotificarWhatsApp
+              projectId={project.id}
+              initialTemplateCode="HOM-04"
+              initialDestinationId="grupo:homologacao"
+              invalidateKeys={[invalidateKey]}
+            />
+          </div>
+        )}
       </div>
     </div>
   );

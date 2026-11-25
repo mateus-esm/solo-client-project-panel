@@ -15,6 +15,7 @@ import {
   isValidSubStage,
   defaultSubStage,
   homologacaoTechniciansTable,
+  homologacaoProjectContractsTable,
   projectPurchasesTable,
   clientsTable,
   documentsTable,
@@ -570,6 +571,83 @@ router.patch("/projects/:id", async (req, res) => {
   } catch (err) {
     req.log.error({ err }, "Failed to update project");
     res.status(500).json({ message: "Internal server error" });
+  }
+});
+
+router.post("/projects/:id/homologacao-contract", async (req, res) => {
+  try {
+    const id = Number.parseInt(String(req.params.id), 10);
+    if (!Number.isInteger(id)) {
+      res.status(400).json({ message: "ID inválido" });
+      return;
+    }
+    const [project] = await db.select().from(projectsTable).where(eq(projectsTable.id, id));
+    if (!project) {
+      res.status(404).json({ message: "Projeto não encontrado" });
+      return;
+    }
+    if (project.homologacaoTechnicianId == null) {
+      res.status(409).json({ message: "Atribua um técnico de homologação antes de preparar o contrato" });
+      return;
+    }
+    if (project.homologacaoValor == null || !project.homologacaoFormaPagamento?.trim()) {
+      res.status(409).json({ message: "Preencha o valor e a forma de pagamento da homologação antes de enviar" });
+      return;
+    }
+    const [technician] = await db.select({ name: homologacaoTechniciansTable.name })
+      .from(homologacaoTechniciansTable)
+      .where(eq(homologacaoTechniciansTable.id, project.homologacaoTechnicianId));
+    if (!technician) {
+      res.status(409).json({ message: "Técnico atribuído não encontrado" });
+      return;
+    }
+
+    const [latest] = await db.select()
+      .from(homologacaoProjectContractsTable)
+      .where(and(
+        eq(homologacaoProjectContractsTable.projectId, id),
+        eq(homologacaoProjectContractsTable.technicianId, project.homologacaoTechnicianId),
+      ))
+      .orderBy(desc(homologacaoProjectContractsTable.id))
+      .limit(1);
+    if (latest) {
+      res.json(latest);
+      return;
+    }
+
+    const amount = project.homologacaoValor.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+    const content = [
+      "SOLO ENERGIA",
+      "TERMO DE ACEITE — SERVIÇO DE HOMOLOGAÇÃO",
+      `Projeto: ${project.clientName} (#${project.id})`,
+      `Técnico responsável: ${technician.name}`,
+      "",
+      "1. SERVIÇO",
+      "O técnico aceita prestar os serviços técnicos de homologação deste projeto e acompanhar as etapas necessárias junto à concessionária, registrando no portal as informações e atualizações do processo.",
+      "",
+      "2. VALOR E PAGAMENTO",
+      `Valor acordado: ${amount}`,
+      `Forma de pagamento: ${project.homologacaoFormaPagamento.trim()}`,
+      ...(project.homologacaoPix ? [`Dados de recebimento cadastrados: ${project.homologacaoPix}`] : []),
+      "",
+      "3. USO DO PORTAL E DOS ARQUIVOS",
+      "O técnico deve acessar o portal com sua própria conta, manter os dados do processo atualizados e utilizar os arquivos do projeto exclusivamente para executar este serviço.",
+      "",
+      "4. ACEITE ELETRÔNICO",
+      "Ao assinar, o técnico declara que leu e aceita as condições deste termo para o projeto identificado acima.",
+      "",
+      "MINUTA OPERACIONAL: requer revisão jurídica antes de uso como instrumento definitivo.",
+    ].join("\n");
+    const [created] = await db.insert(homologacaoProjectContractsTable).values({
+      projectId: id,
+      technicianId: project.homologacaoTechnicianId,
+      status: "pending",
+      content,
+    }).returning();
+    res.status(201).json(created);
+  } catch (err) {
+    req.log.error({ err }, "Failed to prepare homologacao contract");
+    res.status(500).json({ message: "Não foi possível preparar o contrato" });
   }
 });
 

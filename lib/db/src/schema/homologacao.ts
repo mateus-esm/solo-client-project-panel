@@ -42,6 +42,20 @@ export type InsertHomologacaoTechnician = z.infer<
 export type HomologacaoTechnician =
   typeof homologacaoTechniciansTable.$inferSelect;
 
+// Per-project contract offer/signature for the assigned homologation technician.
+// Keep this separate from installer service contracts: they have different owners.
+export const homologacaoProjectContractsTable = pgTable("homologacao_project_contracts", {
+  id: serial("id").primaryKey(),
+  projectId: integer("project_id").notNull(),
+  technicianId: integer("technician_id").notNull(),
+  status: text("status").notNull().default("pending"), // pending | signed
+  content: text("content").notNull(),
+  signerName: text("signer_name"),
+  signerCpf: text("signer_cpf"),
+  signedAt: timestamp("signed_at"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
 // Per-project ficha do processo Enel — editable by the assigned technician and by admins.
 export const homologacaoProcessosTable = pgTable("homologacao_processos", {
   id: serial("id").primaryKey(),

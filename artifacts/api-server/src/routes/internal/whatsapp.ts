@@ -249,6 +249,13 @@ router.get("/whatsapp/:projectId/contexto", async (req, res) => {
       return;
     }
 
+    const [homologacaoTechnician] = project.homologacaoTechnicianId == null
+      ? []
+      : await db.select({ name: homologacaoTechniciansTable.name })
+          .from(homologacaoTechniciansTable)
+          .where(eq(homologacaoTechniciansTable.id, project.homologacaoTechnicianId))
+          .limit(1);
+    const portalBase = (process.env.PORTAL_URL ?? "").replace(/\/+$/, "");
     const [plant] = await db
       .select({
         potencia: plantsTable.potenciaInstaladaKwp,
@@ -295,6 +302,9 @@ router.get("/whatsapp/:projectId/contexto", async (req, res) => {
       linkPortal: process.env.PORTAL_URL ?? "",
       linkFormulario: getClientIntakeUrl(projectId),
       linkMonitoramento: plant?.monitoramento ?? "",
+      tecnicoHomologacao: homologacaoTechnician?.name ?? "",
+      valorHomologacao: project.homologacaoValor == null ? "" : formatBRL(project.homologacaoValor),
+      linkAceiteHomologacao: portalBase ? `${portalBase}/homologacao/projetos/${projectId}` : "",
     };
 
     const grupos = await db

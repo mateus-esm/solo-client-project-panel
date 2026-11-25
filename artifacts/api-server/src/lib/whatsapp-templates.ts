@@ -38,7 +38,10 @@ export type AutoFill =
   | "codigoRastreio"
   | "linkPortal"
   | "linkFormulario"
-  | "linkMonitoramento";
+  | "linkMonitoramento"
+  | "tecnicoHomologacao"
+  | "valorHomologacao"
+  | "linkAceiteHomologacao";
 
 export interface TemplateVar {
   key: string;
@@ -63,6 +66,9 @@ export const AUTO_FILL_OPTIONS: Array<{ value: AutoFill; label: string }> = [
   { value: "linkPortal", label: "Link do portal do cliente" },
   { value: "linkFormulario", label: "Link do formulário de dados" },
   { value: "linkMonitoramento", label: "Link do monitoramento" },
+  { value: "tecnicoHomologacao", label: "Técnico de homologação" },
+  { value: "valorHomologacao", label: "Valor da homologação" },
+  { value: "linkAceiteHomologacao", label: "Link para aceite da homologação" },
 ];
 
 export interface NotificationTemplate {
@@ -1004,6 +1010,27 @@ Solicitação: {{protocolo}}
 Concessionária: {{concessionaria}}
 
 Podem atualizar o status do processo por aqui? Precisamos saber se há alguma pendência aberta para acionarmos o cliente. ⚡`,
+  },
+  {
+    code: "HOM-04",
+    categoria: "Homologação",
+    nome: "Novo projeto para aceite do técnico",
+    quandoUsar: "Após atribuir um técnico de homologação",
+    publico: "equipe",
+    vars: [
+      { key: "tecnico", label: "Técnico", auto: "tecnicoHomologacao" },
+      { key: "valor", label: "Valor do serviço", auto: "valorHomologacao" },
+      { key: "linkAceite", label: "Link de aceite", auto: "linkAceiteHomologacao" },
+    ],
+    body: `📋 *Novo projeto para aceitação*
+
+Técnico: {{tecnico}}
+Cliente: {{nomeCliente}}
+Potência: {{potencia}}
+Valor a receber pelo aceite: {{valor}}
+
+Entre no portal para revisar e assinar o contrato do serviço:
+{{linkAceite}}`,
   },
   ...EXECUTION_TEMPLATES,
 ];

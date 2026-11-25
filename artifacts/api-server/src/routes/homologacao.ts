@@ -3,6 +3,7 @@ import multer from "multer";
 import { db } from "@workspace/db";
 import {
   homologacaoTechniciansTable,
+  homologacaoProjectContractsTable,
   homologacaoProcessosTable,
   HOMOLOGACAO_KANBAN_STAGES,
   projectsTable,
@@ -16,7 +17,7 @@ import {
   defaultSubStage,
   type PipelineStage,
 } from "@workspace/db/schema";
-import { eq, asc, inArray, sql } from "drizzle-orm";
+import { eq, and, asc, desc, inArray, sql } from "drizzle-orm";
 import { z } from "zod/v4";
 import { ObjectStorageService } from "../lib/objectStorage";
 import {
@@ -31,6 +32,7 @@ import {
 import { stepCompletionPercent } from "../lib/jestor";
 import { ensureClientIntakeDocuments } from "../lib/client-intake";
 import { missingHomologacaoDetails } from "../lib/homologacao-details";
+import { isValidCpf, signServiceContractSchema } from "../lib/service-proposal";
 import {
   homologacaoAprovada,
   comprasGateError,
@@ -589,6 +591,16 @@ router.get("/homologacao/projects/:id", requireHomologacao, async (req, res) => 
     }
 
     await ensureClientIntakeDocuments(id);
+    const technicianId = (req as AuthenticatedRequest).technician!.id;
+    const [contract] = await db.select()
+      .from(homologacaoProjectContractsTable)
+      .where(and(
+        eq(homologacaoProjectContractsTable.projectId, id),
+        eq(homologacaoProjectContractsTable.technicianId, technicianId),
+      ))
+      .orderBy(desc(homologacaoProjectContractsTable.id))
+      .limit(1);
+    const contractAccepted = contract?.status === "signed";
     const [checklist, documents, services, [intake]] = await Promise.all([
       db
         .select()
@@ -598,11 +610,11 @@ router.get("/homologacao/projects/:id", requireHomologacao, async (req, res) => 
           asc(projectChecklistItemsTable.sortOrder),
           asc(projectChecklistItemsTable.id)
         ),
-      db
+      contractAccepted ? db
         .select()
         .from(documentsTable)
         .where(eq(documentsTable.projectId, id))
-        .orderBy(asc(documentsTable.id)),
+        .orderBy(asc(documentsTable.id)) : Promise.resolve([]),
       // Technicians must not see any service financials (values, costs, PIX
       // accounts) — only what the service is and its execution/payment status.
       db
@@ -647,10 +659,83 @@ router.get("/homologacao/projects/:id", requireHomologacao, async (req, res) => 
         }
       : null;
 
-    res.json({ project: toSafeProject(project), checklist, documents, services, clientIntake });
+    res.json({
+      project: toSafeProject(project),
+      checklist,
+      documents,
+      services,
+      clientIntake,
+      contract: contract ? {
+        id: contract.id,
+        status: contract.status,
+        content: contract.content,
+        signerName: contract.signerName,
+        signedAt: contract.signedAt,
+      } : null,
+      contractAccepted,
+    });
   } catch (err) {
     req.log.error({ err }, "Failed to get homologacao project detail");
     res.status(500).json({ message: "Internal server error" });
+  }
+});
+
+router.post("/homologacao/projects/:id/contract/sign", requireHomologacao, async (req: AuthenticatedRequest, res) => {
+  try {
+    const id = Number.parseInt(String(req.params.id), 10);
+    const parsed = signServiceContractSchema.safeParse(req.body);
+    if (!Number.isInteger(id) || !parsed.success || !isValidCpf(parsed.data?.cpf ?? "")) {
+      res.status(400).json({ message: "Informe nome completo, CPF válido e confirme a assinatura." });
+      return;
+    }
+    const technicianId = req.technician!.id;
+    const signed = await db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT id FROM projects WHERE id = ${id} FOR UPDATE`);
+      const [project] = await tx.select({ technicianId: projectsTable.homologacaoTechnicianId })
+        .from(projectsTable).where(eq(projectsTable.id, id)).limit(1);
+      if (project?.technicianId !== technicianId) throw new Error("PROJECT_NOT_ASSIGNED");
+      const [contract] = await tx.select()
+        .from(homologacaoProjectContractsTable)
+        .where(and(
+          eq(homologacaoProjectContractsTable.projectId, id),
+          eq(homologacaoProjectContractsTable.technicianId, technicianId),
+        ))
+        .orderBy(desc(homologacaoProjectContractsTable.id))
+        .limit(1);
+      if (!contract) throw new Error("CONTRACT_NOT_READY");
+      if (contract.status === "signed") throw new Error("CONTRACT_ALREADY_SIGNED");
+      const [result] = await tx.update(homologacaoProjectContractsTable)
+        .set({
+          status: "signed",
+          signerName: parsed.data.fullName,
+          signerCpf: parsed.data.cpf,
+          signedAt: new Date(),
+        })
+        .where(eq(homologacaoProjectContractsTable.id, contract.id))
+        .returning({
+          id: homologacaoProjectContractsTable.id,
+          status: homologacaoProjectContractsTable.status,
+          signerName: homologacaoProjectContractsTable.signerName,
+          signedAt: homologacaoProjectContractsTable.signedAt,
+        });
+      return result;
+    });
+    res.json({ contract: signed });
+  } catch (err) {
+    if (err instanceof Error && err.message === "PROJECT_NOT_ASSIGNED") {
+      res.status(404).json({ message: "Projeto não encontrado" });
+      return;
+    }
+    if (err instanceof Error && err.message === "CONTRACT_NOT_READY") {
+      res.status(409).json({ message: "O contrato ainda não está disponível para assinatura" });
+      return;
+    }
+    if (err instanceof Error && err.message === "CONTRACT_ALREADY_SIGNED") {
+      res.status(409).json({ message: "Este contrato já foi assinado" });
+      return;
+    }
+    req.log.error({ err }, "Failed to sign homologacao contract");
+    res.status(500).json({ message: "Não foi possível registrar a assinatura" });
   }
 });
 

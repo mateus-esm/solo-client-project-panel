@@ -18,8 +18,9 @@ import {
   installerTeamMembersTable,
   homologacaoProcessosTable,
   projectsTable,
+  homologacaoProjectContractsTable,
 } from "@workspace/db/schema";
-import { eq, or, and } from "drizzle-orm";
+import { eq, or, and, desc } from "drizzle-orm";
 
 const router: IRouter = Router();
 const objectStorageService = new ObjectStorageService();
@@ -190,8 +191,16 @@ router.get("/storage/objects/*path", async (req: Request, res: Response) => {
               )
             )
             .limit(1);
-          if (nf) authorized = true;
-          if (!authorized) {
+          let projectId: number | null = null;
+          if (nf) {
+            const [process] = await db
+              .select({ projectId: homologacaoProcessosTable.projectId })
+              .from(homologacaoProcessosTable)
+              .where(eq(homologacaoProcessosTable.artNfObjectPath, objectPath))
+              .limit(1);
+            projectId = process?.projectId ?? null;
+          }
+          if (!projectId) {
             const [doc] = await db
               .select({ id: documentsTable.id })
               .from(documentsTable)
@@ -203,7 +212,26 @@ router.get("/storage/objects/*path", async (req: Request, res: Response) => {
                 )
               )
               .limit(1);
-            if (doc) authorized = true;
+            if (doc) {
+              const [project] = await db
+                .select({ projectId: documentsTable.projectId })
+                .from(documentsTable)
+                .where(eq(documentsTable.objectPath, objectPath))
+                .limit(1);
+              projectId = project?.projectId ?? null;
+            }
+          }
+          if (projectId) {
+            const [latestContract] = await db
+              .select({ status: homologacaoProjectContractsTable.status })
+              .from(homologacaoProjectContractsTable)
+              .where(and(
+                eq(homologacaoProjectContractsTable.projectId, projectId),
+                eq(homologacaoProjectContractsTable.technicianId, tech.technicianId),
+              ))
+              .orderBy(desc(homologacaoProjectContractsTable.id))
+              .limit(1);
+            if (latestContract?.status === "signed") authorized = true;
           }
         }
       }
