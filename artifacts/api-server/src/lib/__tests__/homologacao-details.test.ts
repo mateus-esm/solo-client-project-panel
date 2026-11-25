@@ -87,4 +87,46 @@ describe("homologação required details", () => {
       window,
     ).toISOString()).toBe("2026-11-24T12:00:00.000Z");
   });
+
+  it("moves a start inside a spring daylight-saving gap to the first valid minute", () => {
+    const window = {
+      startTime: "02:30",
+      endTime: "04:00",
+      timeZone: "America/New_York",
+      allowedDays: [0],
+    };
+
+    expect(nextHomologacaoReminderWindowStart(
+      new Date("2026-03-08T06:00:00Z"), // 01:00 before the spring clock jump
+      window,
+    ).toISOString()).toBe("2026-03-08T07:00:00.000Z"); // 03:00, the first valid minute
+  });
+
+  it("chooses the first occurrence of a repeated fall daylight-saving time", () => {
+    const window = {
+      startTime: "01:30",
+      endTime: "02:30",
+      timeZone: "America/New_York",
+      allowedDays: [0],
+    };
+
+    expect(nextHomologacaoReminderWindowStart(
+      new Date("2026-11-01T04:30:00Z"), // 00:30 before the repeated hour
+      window,
+    ).toISOString()).toBe("2026-11-01T05:30:00.000Z"); // first 01:30, still daylight time
+  });
+
+  it("uses the post-change timezone offset for the next allowed day", () => {
+    const window = {
+      startTime: "09:00",
+      endTime: "17:00",
+      timeZone: "America/New_York",
+      allowedDays: [1],
+    };
+
+    expect(nextHomologacaoReminderWindowStart(
+      new Date("2026-11-01T07:30:00Z"), // Sunday after the clock has moved back
+      window,
+    ).toISOString()).toBe("2026-11-02T14:00:00.000Z"); // Monday 09:00 EST
+  });
 });

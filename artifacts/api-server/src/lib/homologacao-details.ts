@@ -112,14 +112,15 @@ function localDateTimeToInstant(
     candidate += difference;
   }
 
-  // A configured start can fall in a daylight-saving gap. Choose the first
+  // A configured start can fall in a daylight-saving gap. Find the first
   // valid local minute after it on that date instead of scheduling in the past.
-  for (let offset = 0; offset <= 180; offset += 1) {
-    const local = getLocalParts(new Date(candidate + offset * 60_000), timeZone);
+  for (let offset = -180; offset <= 180; offset += 1) {
+    const instant = candidate + offset * 60_000;
+    const local = getLocalParts(new Date(instant), timeZone);
     const targetDate = `${year}-${month}-${day}`;
     const localDate = `${local.year}-${local.month}-${local.day}`;
     if (localDate === targetDate && local.minutes >= minutes) {
-      return new Date(candidate + offset * 60_000);
+      return new Date(instant);
     }
   }
   return new Date(candidate);
