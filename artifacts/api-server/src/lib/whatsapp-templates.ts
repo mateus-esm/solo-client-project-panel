@@ -1021,13 +1021,15 @@ Podem atualizar o status do processo por aqui? Precisamos saber se há alguma pe
       { key: "tecnico", label: "Técnico", auto: "tecnicoHomologacao" },
       { key: "valor", label: "Valor do serviço", auto: "valorHomologacao" },
       { key: "linkAceite", label: "Link de aceite", auto: "linkAceiteHomologacao" },
+      { key: "nomeCliente", label: "Cliente", auto: "nomeCliente" },
+      { key: "potencia", label: "Potência", auto: "potencia" },
     ],
     body: `📋 *Novo projeto para aceitação*
 
 Técnico: {{tecnico}}
 Cliente: {{nomeCliente}}
 Potência: {{potencia}}
-Valor a receber pelo aceite: {{valor}}
+Valor do serviço: {{valor}}
 
 Entre no portal para revisar e assinar o contrato do serviço:
 {{linkAceite}}`,

@@ -10,5 +10,5 @@ CREATE TABLE IF NOT EXISTS homologacao_project_contracts (
   created_at timestamp NOT NULL DEFAULT now()
 );
 
-CREATE INDEX IF NOT EXISTS homologacao_project_contracts_project_technician_idx
-  ON homologacao_project_contracts (project_id, technician_id, id DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS homologacao_project_contracts_project_technician_unique
+  ON homologacao_project_contracts (project_id, technician_id);

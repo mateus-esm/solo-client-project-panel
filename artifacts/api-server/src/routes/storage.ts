@@ -178,7 +178,7 @@ router.get("/storage/objects/*path", async (req: Request, res: Response) => {
         const tech = await resolveHomologacaoSession(homologacaoToken);
         if (tech) {
           const [nf] = await db
-            .select({ id: homologacaoProcessosTable.id })
+            .select({ projectId: homologacaoProcessosTable.projectId })
             .from(homologacaoProcessosTable)
             .innerJoin(
               projectsTable,
@@ -191,18 +191,10 @@ router.get("/storage/objects/*path", async (req: Request, res: Response) => {
               )
             )
             .limit(1);
-          let projectId: number | null = null;
-          if (nf) {
-            const [process] = await db
-              .select({ projectId: homologacaoProcessosTable.projectId })
-              .from(homologacaoProcessosTable)
-              .where(eq(homologacaoProcessosTable.artNfObjectPath, objectPath))
-              .limit(1);
-            projectId = process?.projectId ?? null;
-          }
+          let projectId: number | null = nf?.projectId ?? null;
           if (!projectId) {
             const [doc] = await db
-              .select({ id: documentsTable.id })
+              .select({ projectId: documentsTable.projectId })
               .from(documentsTable)
               .innerJoin(projectsTable, eq(documentsTable.projectId, projectsTable.id))
               .where(
@@ -212,14 +204,7 @@ router.get("/storage/objects/*path", async (req: Request, res: Response) => {
                 )
               )
               .limit(1);
-            if (doc) {
-              const [project] = await db
-                .select({ projectId: documentsTable.projectId })
-                .from(documentsTable)
-                .where(eq(documentsTable.objectPath, objectPath))
-                .limit(1);
-              projectId = project?.projectId ?? null;
-            }
+            projectId = doc?.projectId ?? null;
           }
           if (projectId) {
             const [latestContract] = await db

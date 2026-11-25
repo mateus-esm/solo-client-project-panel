@@ -8,3 +8,4 @@
 - [Reminder window state](homologacao-reminder-window-state.md) — a future reminder timestamp alone cannot distinguish a first scheduled reminder from one deferred outside its allowed window.
 - [Client intake invitations](client-intake-invitations.md) — scope form invitations to a project at OTP login; a shared email can otherwise land in the wrong project.
 - [Payment settlement semantics](payment-settlement-semantics.md) — card purchases count as received in full; direct installment plans count monthly receipts as they arrive.
+- [Homologation contract access](homologation-contract-access.md) — technicians log in and sign with full name and CPF before their assigned project's files unlock.

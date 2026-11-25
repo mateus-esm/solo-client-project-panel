@@ -574,6 +574,32 @@ router.patch("/projects/:id", async (req, res) => {
   }
 });
 
+router.get("/projects/:id/homologacao-contract", async (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id)) {
+      res.status(400).json({ message: "ID inválido" });
+      return;
+    }
+    const [project] = await db.select({ technicianId: projectsTable.homologacaoTechnicianId })
+      .from(projectsTable).where(eq(projectsTable.id, id));
+    if (!project) {
+      res.status(404).json({ message: "Projeto não encontrado" });
+      return;
+    }
+    const [contract] = project.technicianId == null ? [] : await db.select()
+      .from(homologacaoProjectContractsTable)
+      .where(and(
+        eq(homologacaoProjectContractsTable.projectId, id),
+        eq(homologacaoProjectContractsTable.technicianId, project.technicianId),
+      )).limit(1);
+    res.json({ contract: contract ?? null });
+  } catch (err) {
+    req.log.error({ err }, "Failed to get homologacao contract");
+    res.status(500).json({ message: "Não foi possível carregar o contrato" });
+  }
+});
+
 router.post("/projects/:id/homologacao-contract", async (req, res) => {
   try {
     const id = Number.parseInt(String(req.params.id), 10);
@@ -590,7 +616,7 @@ router.post("/projects/:id/homologacao-contract", async (req, res) => {
       res.status(409).json({ message: "Atribua um técnico de homologação antes de preparar o contrato" });
       return;
     }
-    if (project.homologacaoValor == null || !project.homologacaoFormaPagamento?.trim()) {
+    if (project.homologacaoValor == null || project.homologacaoValor <= 0 || !Number.isFinite(project.homologacaoValor) || !project.homologacaoFormaPagamento?.trim()) {
       res.status(409).json({ message: "Preencha o valor e a forma de pagamento da homologação antes de enviar" });
       return;
     }
@@ -643,8 +669,17 @@ router.post("/projects/:id/homologacao-contract", async (req, res) => {
       technicianId: project.homologacaoTechnicianId,
       status: "pending",
       content,
-    }).returning();
-    res.status(201).json(created);
+    }).onConflictDoNothing().returning();
+    if (created) {
+      res.status(201).json(created);
+    } else {
+      const [existing] = await db.select().from(homologacaoProjectContractsTable)
+        .where(and(
+          eq(homologacaoProjectContractsTable.projectId, id),
+          eq(homologacaoProjectContractsTable.technicianId, project.homologacaoTechnicianId),
+        )).limit(1);
+      res.json(existing);
+    }
   } catch (err) {
     req.log.error({ err }, "Failed to prepare homologacao contract");
     res.status(500).json({ message: "Não foi possível preparar o contrato" });

@@ -53,6 +53,14 @@ function HomologacaoAssignment({ project, invalidateKey }: { project: InternalPr
   const [forma, setForma] = useState(project.homologacaoFormaPagamento ?? "");
   const [pix, setPix] = useState(project.homologacaoPix ?? "");
   const [showAcceptanceMessage, setShowAcceptanceMessage] = useState(false);
+  const contractKey = ["internal-homologacao-contract", project.id, project.homologacaoTechnicianId];
+  const { data: contractData } = useQuery<{
+    contract: { id: number; status: string; content: string; signerName: string | null; signedAt: string | null } | null;
+  }>({
+    queryKey: contractKey,
+    queryFn: () => api.get(`/internal/projects/${project.id}/homologacao-contract`),
+    refetchInterval: 30000,
+  });
 
   const patch = useMutation({
     mutationFn: (body: Record<string, unknown>) => api.patch(`/internal/projects/${project.id}`, body),
@@ -64,10 +72,19 @@ function HomologacaoAssignment({ project, invalidateKey }: { project: InternalPr
   });
 
   const prepareAcceptance = useMutation({
-    mutationFn: () => api.post(`/internal/projects/${project.id}/homologacao-contract`, {}),
+    mutationFn: async () => {
+      await api.patch(`/internal/projects/${project.id}`, {
+        homologacaoValor: valor ? Number(valor) : null,
+        homologacaoFormaPagamento: forma || null,
+        homologacaoPix: pix || null,
+      });
+      return api.post(`/internal/projects/${project.id}/homologacao-contract`, {});
+    },
     onSuccess: () => {
       setShowAcceptanceMessage(true);
+      queryClient.invalidateQueries({ queryKey: contractKey });
       queryClient.invalidateQueries({ queryKey: invalidateKey });
+      queryClient.invalidateQueries({ queryKey: ["whatsapp-contexto", project.id] });
       toast({ title: "Contrato preparado", description: "Revise a mensagem e envie para o grupo de homologação." });
     },
     onError: (err: Error) => toast({ title: "Não foi possível preparar o aceite", description: err.message, variant: "destructive" }),
@@ -121,10 +138,20 @@ function HomologacaoAssignment({ project, invalidateKey }: { project: InternalPr
         </div>
       </div>
       <div className="mt-5 border-t border-white/5 pt-4">
+        {contractData?.contract && (
+          <details className="mb-4 text-xs text-muted-foreground">
+            <summary className="cursor-pointer text-foreground">
+              {contractData.contract.status === "signed"
+                ? `Contrato assinado por ${contractData.contract.signerName} · ${new Date(contractData.contract.signedAt!).toLocaleString("pt-BR")}`
+                : "Contrato preparado — aguardando assinatura"}
+            </summary>
+            <pre className="whitespace-pre-wrap mt-3 p-3 rounded-xl bg-background/50">{contractData.contract.content}</pre>
+          </details>
+        )}
         <Button
           variant="outline"
           size="sm"
-          disabled={!project.homologacaoTechnicianId || prepareAcceptance.isPending}
+          disabled={!project.homologacaoTechnicianId || prepareAcceptance.isPending || patch.isPending}
           onClick={() => prepareAcceptance.mutate()}
         >
           {prepareAcceptance.isPending ? "Preparando contrato…" : "Preparar aceite e avisar grupo"}

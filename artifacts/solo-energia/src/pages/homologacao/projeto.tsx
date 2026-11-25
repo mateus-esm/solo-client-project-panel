@@ -104,7 +104,7 @@ async function patchChecklistItem(itemId: number, done: boolean, doneBy?: string
   return res.json();
 }
 
-async function signProjectContract(projectId: number, body: { fullName: string; cpf: string; confirm: true }) {
+async function signProjectContract(projectId: number, body: { fullName: string; cpf: string; confirm: true; contractId: number }) {
   const res = await fetch(`/api/homologacao/projects/${projectId}/contract/sign`, {
     method: "POST",
     credentials: "include",
@@ -444,7 +444,7 @@ function HomologacaoContractPanel({
   const [cpf, setCpf] = useState("");
   const [confirm, setConfirm] = useState(false);
   const sign = useMutation({
-    mutationFn: () => signProjectContract(projectId, { fullName, cpf, confirm: true }),
+    mutationFn: () => signProjectContract(projectId, { fullName, cpf, confirm: true, contractId: contract!.id }),
     onSuccess: () => {
       onSigned();
       toast({ title: "Contrato assinado", description: "Os arquivos do projeto foram liberados." });
@@ -456,7 +456,13 @@ function HomologacaoContractPanel({
     <div className="bg-card border border-white/5 rounded-3xl p-6 mb-5">
       <h2 className="text-sm font-medium text-foreground mb-2">Contrato do serviço de homologação</h2>
       {accepted ? (
-        <p className="text-sm text-emerald-400">Contrato assinado por {contract?.signerName ?? "você"}. Os arquivos estão liberados para download.</p>
+        <div>
+          <p className="text-sm text-emerald-400">Contrato assinado por {contract?.signerName ?? "você"}. Os arquivos estão liberados para download.</p>
+          <details className="mt-3 text-xs text-muted-foreground">
+            <summary className="cursor-pointer">Consultar contrato assinado</summary>
+            <pre className="whitespace-pre-wrap mt-3">{contract?.content}</pre>
+          </details>
+        </div>
       ) : !contract ? (
         <p className="text-sm text-muted-foreground">O contrato ficará disponível aqui depois que a equipe administrativa preparar o aceite.</p>
       ) : (

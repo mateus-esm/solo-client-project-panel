@@ -683,7 +683,7 @@ router.get("/homologacao/projects/:id", requireHomologacao, async (req, res) => 
 router.post("/homologacao/projects/:id/contract/sign", requireHomologacao, async (req: AuthenticatedRequest, res) => {
   try {
     const id = Number.parseInt(String(req.params.id), 10);
-    const parsed = signServiceContractSchema.safeParse(req.body);
+    const parsed = signServiceContractSchema.extend({ contractId: z.number().int().positive() }).safeParse(req.body);
     if (!Number.isInteger(id) || !parsed.success || !isValidCpf(parsed.data?.cpf ?? "")) {
       res.status(400).json({ message: "Informe nome completo, CPF válido e confirme a assinatura." });
       return;
@@ -703,6 +703,7 @@ router.post("/homologacao/projects/:id/contract/sign", requireHomologacao, async
         .orderBy(desc(homologacaoProjectContractsTable.id))
         .limit(1);
       if (!contract) throw new Error("CONTRACT_NOT_READY");
+      if (contract.id !== parsed.data.contractId) throw new Error("CONTRACT_NOT_READY");
       if (contract.status === "signed") throw new Error("CONTRACT_ALREADY_SIGNED");
       const [result] = await tx.update(homologacaoProjectContractsTable)
         .set({

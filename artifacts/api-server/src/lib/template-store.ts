@@ -49,7 +49,17 @@ async function semearSeVazio(): Promise<void> {
       .select({ id: notificationTemplatesTable.id })
       .from(notificationTemplatesTable)
       .limit(1);
-    if (algum) return;
+    if (algum) {
+      // New homologation workflow also needs its starter in existing libraries.
+      // Preserve all user edits and do not restore other removed templates.
+      const homologationOffer = NOTIFICATION_TEMPLATES.find((t) => t.code === "HOM-04")!;
+      await db.insert(notificationTemplatesTable).values({
+        ...homologationOffer,
+        vars: homologationOffer.vars as NotificationTemplateVar[],
+        ativo: true,
+      }).onConflictDoNothing();
+      return;
+    }
 
     const linhas = NOTIFICATION_TEMPLATES.map((t, i) => ({
       code: t.code,

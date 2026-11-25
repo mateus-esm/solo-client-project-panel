@@ -1,4 +1,4 @@
-import { pgTable, serial, text, integer, timestamp, boolean, jsonb } from "drizzle-orm/pg-core";
+import { pgTable, serial, text, integer, timestamp, boolean, jsonb, uniqueIndex } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod/v4";
 
@@ -54,7 +54,9 @@ export const homologacaoProjectContractsTable = pgTable("homologacao_project_con
   signerCpf: text("signer_cpf"),
   signedAt: timestamp("signed_at"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
-});
+}, (table) => [
+  uniqueIndex("homologacao_project_contracts_project_technician_unique").on(table.projectId, table.technicianId),
+]);
 
 // Per-project ficha do processo Enel — editable by the assigned technician and by admins.
 export const homologacaoProcessosTable = pgTable("homologacao_processos", {
