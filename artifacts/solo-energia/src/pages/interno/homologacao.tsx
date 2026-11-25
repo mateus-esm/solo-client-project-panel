@@ -7,7 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { api, formatBRL, STAGE_LABELS, type InternalProject, type Technician } from "@/lib/internal-api";
+import { api, formatBRL, STAGE_LABELS, subStageTitle, type InternalProject, type Technician } from "@/lib/internal-api";
 import { isHomologacaoProject } from "@/lib/homologacao-projects";
 
 const ALL = "__all__";
@@ -15,6 +15,8 @@ const PAID = "__paid__";
 const UNPAID = "__unpaid__";
 
 function subStageLabel(project: InternalProject) {
+  const title = subStageTitle(project.stage, project.subStage);
+  if (title) return title;
   const raw = project.subStage?.replace(/^homologacao_/, "").replaceAll("_", " ");
   if (!raw) return STAGE_LABELS[project.stage] ?? project.stage;
   return raw.replace(/\b\w/g, (letter) => letter.toLocaleUpperCase("pt-BR"));
@@ -36,9 +38,13 @@ export default function HomologacaoPage() {
       return projects.filter(isHomologacaoProject);
     },
   });
-  const { data: technicians } = useQuery<Technician[]>({
+  const { data: technicians, isLoading: techniciansLoading, error: techniciansError, refetch: refetchTechnicians } = useQuery<Technician[]>({
     queryKey: ["internal-technicians"],
-    queryFn: () => api.get<Technician[]>("/internal/technicians"),
+    queryFn: async () => {
+      const result = await api.get<Technician[]>("/internal/technicians");
+      if (!Array.isArray(result)) throw new Error("Resposta inválida ao carregar técnicos.");
+      return result;
+    },
   });
   const technicianName = useMemo(
     () => new Map((technicians ?? []).map((tech) => [tech.id, tech.name])),
@@ -81,7 +87,7 @@ export default function HomologacaoPage() {
         </p>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-3 mb-5">
+      {!isLoading && !error && <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-3 mb-5">
         <button type="button" onClick={() => setPaymentFilter(ALL)} className="text-left bg-card border border-white/5 rounded-2xl p-4 hover:border-primary/30 transition-colors">
           <p className="text-xs text-muted-foreground">Projetos de homologação</p>
           <p className="text-xl font-semibold text-foreground mt-1">{projects?.length ?? 0}</p>
@@ -106,7 +112,14 @@ export default function HomologacaoPage() {
           <p className="text-xl font-semibold text-foreground mt-1">{formatBRL(clientRemaining)}</p>
           <p className="text-xs text-muted-foreground mt-0.5">Parcelas diretas ainda não recebidas</p>
         </div>
-      </div>
+      </div>}
+
+      {techniciansError && (
+        <div role="alert" className="mb-4 rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-sm">
+          <p>Não foi possível carregar os nomes dos técnicos. As atribuições dos projetos foram preservadas.</p>
+          <Button variant="outline" size="sm" className="mt-2" onClick={() => refetchTechnicians()}>Recarregar técnicos</Button>
+        </div>
+      )}
 
       <div className="flex flex-col sm:flex-row gap-2 mb-4">
         <div className="relative flex-1">
@@ -114,7 +127,7 @@ export default function HomologacaoPage() {
           <Input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Buscar cliente, cidade ou técnico" className="pl-9" aria-label="Buscar projetos de homologação" />
         </div>
         <Select value={paymentFilter} onValueChange={setPaymentFilter}>
-          <SelectTrigger className="w-full sm:w-52"><SelectValue placeholder="Pagamento" /></SelectTrigger>
+          <SelectTrigger aria-label="Filtrar pagamento ao técnico" className="w-full sm:w-52"><SelectValue placeholder="Pagamento" /></SelectTrigger>
           <SelectContent>
             <SelectItem value={ALL}>Todos os pagamentos</SelectItem>
             <SelectItem value={PAID}>Pagos</SelectItem>
@@ -130,7 +143,7 @@ export default function HomologacaoPage() {
           ))}
         </div>
       ) : error ? (
-        <div className="border border-dashed border-destructive/30 rounded-3xl p-10 text-center">
+        <div role="alert" className="border border-dashed border-destructive/30 rounded-3xl p-10 text-center">
           <AlertCircle className="w-7 h-7 text-destructive mx-auto mb-2" />
           <p className="text-sm text-muted-foreground mb-3">Não foi possível carregar os projetos de homologação.</p>
           <Button variant="outline" size="sm" onClick={() => refetch()}>Tentar novamente</Button>
@@ -138,6 +151,7 @@ export default function HomologacaoPage() {
       ) : visibleProjects.length === 0 ? (
         <div className="border border-dashed border-white/10 rounded-3xl p-12 text-center">
           <p className="text-muted-foreground">{projects?.length ? "Nenhum projeto corresponde aos filtros." : "Nenhum projeto em homologação."}</p>
+          {!!projects?.length && <Button variant="outline" size="sm" className="mt-3" onClick={() => { setSearch(""); setPaymentFilter(ALL); }}>Limpar filtros</Button>}
         </div>
       ) : (
         <div className="bg-card border border-white/5 rounded-2xl overflow-hidden">
@@ -171,7 +185,12 @@ export default function HomologacaoPage() {
                       <Badge variant="secondary">{subStageLabel(p)}</Badge>
                       <p className="text-[11px] text-muted-foreground mt-1">{STAGE_LABELS[p.stage] ?? p.stage}</p>
                     </td>
-                    <td className="px-4 py-3 text-muted-foreground">{technicianName.get(p.homologacaoTechnicianId ?? -1) ?? "Não atribuído"}</td>
+                    <td className="px-4 py-3 text-muted-foreground">
+                      {p.homologacaoTechnicianId == null
+                        ? "Não atribuído"
+                        : technicianName.get(p.homologacaoTechnicianId)
+                          ?? (techniciansLoading ? "Carregando técnico…" : `Técnico #${p.homologacaoTechnicianId} · nome indisponível`)}
+                    </td>
                     <td className="px-4 py-3 text-foreground">{formatBRL(p.homologacaoValor)}</td>
                     <td className="px-4 py-3 text-muted-foreground">{p.homologacaoFormaPagamento || "—"}</td>
                     <td className="px-4 py-3"><Badge variant="outline" className={paidClass(p.homologacaoPago)}>{p.homologacaoPago ? "Pago" : "Pendente"}</Badge></td>
