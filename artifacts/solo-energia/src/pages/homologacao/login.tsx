@@ -4,6 +4,7 @@ import { Loader2, FlaskConical } from "lucide-react";
 import logoUrl from "@assets/001_1775433962945.png";
 import { useQueryClient } from "@tanstack/react-query";
 import { HOMOLOGACAO_AUTH_KEY } from "@/hooks/use-homologacao-auth";
+import { trackEvent } from "@/lib/analytics";
 
 const IS_DEV = import.meta.env.DEV;
 
@@ -37,6 +38,7 @@ export default function HomologacaoLoginPage() {
         setError(data.message ?? "Erro ao entrar");
         return;
       }
+      trackEvent("homologacao_technician_signed_in");
       await queryClient.invalidateQueries({ queryKey: HOMOLOGACAO_AUTH_KEY });
       navigate(getReturnTo());
     } catch {
