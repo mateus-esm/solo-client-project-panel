@@ -3,6 +3,7 @@ import { Link } from "wouter";
 import { Columns3, Loader2, ChevronLeft, ChevronRight, Zap } from "lucide-react";
 import { HomologacaoLayout } from "@/components/homologacao-layout";
 import { useToast } from "@/hooks/use-toast";
+import { trackHomologacaoStageChanged } from "@/lib/analytics";
 import {
   KANBAN_STAGES,
   KANBAN_LABELS,
@@ -29,11 +30,14 @@ export default function HomologacaoKanbanPage() {
     onMutate: async ({ id, kanbanStage }) => {
       await queryClient.cancelQueries({ queryKey: ["homologacao-kanban"] });
       const prev = queryClient.getQueryData<KanbanProject[]>(["homologacao-kanban"]);
+      const previousStage = prev?.find((project) => project.id === id)?.kanbanStage;
       queryClient.setQueryData<KanbanProject[]>(["homologacao-kanban"], (old) =>
         (old ?? []).map((p) => (p.id === id ? { ...p, kanbanStage } : p))
       );
-      return { prev };
+      return { prev, previousStage };
     },
+    onSuccess: (_data, variables, context) =>
+      trackHomologacaoStageChanged(context?.previousStage, variables.kanbanStage),
     onError: (err: Error, _vars, ctx) => {
       if (ctx?.prev) queryClient.setQueryData(["homologacao-kanban"], ctx.prev);
       toast({ title: "Erro", description: err.message, variant: "destructive" });

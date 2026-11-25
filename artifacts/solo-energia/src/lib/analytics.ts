@@ -1,3 +1,5 @@
+import { KANBAN_STAGES, type KanbanStage } from "./homologacao-api";
+
 type AnalyticsData = Record<string, string | number | boolean>;
 
 declare global {
@@ -16,4 +18,22 @@ export function trackEvent(name: string, data?: AnalyticsData): void {
   } catch {
     // Analytics must never break the app.
   }
+}
+
+export function trackHomologacaoStageChanged(
+  fromStage: string | null | undefined,
+  toStage: string | null | undefined,
+): void {
+  if (
+    !fromStage
+    || !toStage
+    || fromStage === toStage
+    || !KANBAN_STAGES.includes(fromStage as KanbanStage)
+    || !KANBAN_STAGES.includes(toStage as KanbanStage)
+  ) return;
+
+  trackEvent("homologacao_stage_changed", {
+    from_stage: fromStage,
+    to_stage: toStage,
+  });
 }

@@ -2,7 +2,7 @@ import { useState, useRef, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { FileCheck2, Loader2, Upload, ExternalLink, AlertCircle, CheckCircle2, RotateCw } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
-import { trackEvent } from "@/lib/analytics";
+import { trackEvent, trackHomologacaoStageChanged } from "@/lib/analytics";
 import {
   KANBAN_STAGES,
   KANBAN_LABELS,
@@ -91,12 +91,15 @@ export function ProcessoFicha({
 
   const patch = useMutation({
     mutationFn: (body: Record<string, unknown>) => homologacaoPatch<Processo>(basePath, body),
-    onSuccess: (data) => {
+    onSuccess: (data, variables) => {
       const previous = queryClient.getQueryData<Processo>(queryKey);
       const technicianCompletedRequiredDetails =
         !isAdminView
         && (previous?.missingDetails?.length ?? 0) > 0
         && data.missingDetails?.length === 0;
+      if (!isAdminView && variables.kanbanStage !== undefined) {
+        trackHomologacaoStageChanged(previous?.kanbanStage, data.kanbanStage);
+      }
       queryClient.setQueryData(queryKey, data);
       setDraft(null);
       if (technicianCompletedRequiredDetails) {
