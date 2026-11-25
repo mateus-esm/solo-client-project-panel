@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { api, formatBRL, STAGE_LABELS, type InternalProject, type Technician } from "@/lib/internal-api";
+import { isHomologacaoProject } from "@/lib/homologacao-projects";
 
 const ALL = "__all__";
 const PAID = "__paid__";
@@ -31,11 +32,8 @@ export default function HomologacaoPage() {
   const { data: projects, isLoading, error, refetch } = useQuery<InternalProject[]>({
     queryKey: ["internal-projects", "homologacao"],
     queryFn: async () => {
-      // Homologação is now a set of sub-etapas inside the merged macro stage.
-      const projects = await api.get<InternalProject[]>(
-        "/internal/projects?stage=projeto_homologacao"
-      );
-      return projects.filter((p) => (p.subStage ?? "").startsWith("homologacao_"));
+      const projects = await api.get<InternalProject[]>("/internal/projects");
+      return projects.filter(isHomologacaoProject);
     },
   });
   const { data: technicians } = useQuery<Technician[]>({
@@ -79,13 +77,13 @@ export default function HomologacaoPage() {
           <FileCheck2 className="w-5 h-5 text-primary" /> Homologação
         </h1>
         <p className="text-sm text-muted-foreground">
-          Projetos elétricos em trâmite com a concessionária
+          Projetos técnicos e de homologação, incluindo pendências e histórico dos técnicos atribuídos.
         </p>
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-3 mb-5">
         <button type="button" onClick={() => setPaymentFilter(ALL)} className="text-left bg-card border border-white/5 rounded-2xl p-4 hover:border-primary/30 transition-colors">
-          <p className="text-xs text-muted-foreground">Projetos em homologação</p>
+          <p className="text-xs text-muted-foreground">Projetos de homologação</p>
           <p className="text-xl font-semibold text-foreground mt-1">{projects?.length ?? 0}</p>
         </button>
         <button type="button" onClick={() => setPaymentFilter(PAID)} className="text-left bg-card border border-white/5 rounded-2xl p-4 hover:border-green-500/30 transition-colors">
