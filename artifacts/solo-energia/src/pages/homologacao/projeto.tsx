@@ -19,6 +19,7 @@ import {
 import { HomologacaoLayout } from "@/components/homologacao-layout";
 import { ProcessoFicha } from "@/components/processo-ficha";
 import { useToast } from "@/hooks/use-toast";
+import { trackEvent } from "@/lib/analytics";
 import { STAGES, STAGE_LABELS, CHECKLIST_TEMPLATE, formatBRL, type ChecklistItem, type InternalProject } from "@/lib/internal-api";
 
 // Map checklistSlug → human title for homologação groups (now sub-etapas of the
@@ -446,6 +447,7 @@ function HomologacaoContractPanel({
   const sign = useMutation({
     mutationFn: () => signProjectContract(projectId, { fullName, cpf, confirm: true, contractId: contract!.id }),
     onSuccess: () => {
+      trackEvent("homologacao_contract_signed");
       onSigned();
       toast({ title: "Contrato assinado", description: "Os arquivos do projeto foram liberados." });
     },
