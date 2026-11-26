@@ -26,6 +26,7 @@ const { dbMock, sendWhatsApp, sendMessageEmail, projectStore, resetDb } =
         clientPhone: "+5511999999999",
         clientEmail: "cliente@example.com",
       },
+      additionalAccessEmails: [] as Array<{ email: string }>,
       selectCalls: 0,
       insertCalls: 0,
     };
@@ -33,7 +34,9 @@ const { dbMock, sendWhatsApp, sendMessageEmail, projectStore, resetDb } =
       select: vi.fn(() => {
         projectStore.selectCalls += 1;
         const result =
-          projectStore.selectCalls === 1 ? [projectStore.project] : [];
+          projectStore.selectCalls === 1
+            ? [projectStore.project]
+            : projectStore.additionalAccessEmails;
         return {
           from: () => ({
             where: async () => result,
@@ -119,6 +122,7 @@ describe("client intake invitation endpoint channel reporting", () => {
       clientPhone: "+5511999999999",
       clientEmail: "cliente@example.com",
     };
+    projectStore.additionalAccessEmails = [];
   });
 
   afterAll(async () => {
@@ -132,6 +136,15 @@ describe("client intake invitation endpoint channel reporting", () => {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ channel: "both" }),
+    });
+    return { status: response.status, body: await response.json() };
+  }
+
+  async function inviteEmail() {
+    const response = await fetch(baseUrl, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ channel: "email" }),
     });
     return { status: response.status, body: await response.json() };
   }
@@ -172,6 +185,24 @@ describe("client intake invitation endpoint channel reporting", () => {
     });
     expect(vi.mocked(sendWhatsApp)).toHaveBeenCalledTimes(1);
     expect(vi.mocked(sendMessageEmail)).toHaveBeenCalledTimes(1);
+  });
+
+  it("trims and sends only once to each distinct email address", async () => {
+    projectStore.project.clientEmail = " cliente@example.com ";
+    projectStore.additionalAccessEmails = [
+      { email: "cliente@example.com" },
+      { email: " acesso@example.com " },
+      { email: "acesso@example.com" },
+      { email: "   " },
+    ];
+
+    const response = await inviteEmail();
+
+    expect(response.status).toBe(200);
+    expect(vi.mocked(sendMessageEmail)).toHaveBeenCalledTimes(2);
+    expect(
+      vi.mocked(sendMessageEmail).mock.calls.map(([recipient]) => recipient),
+    ).toEqual(["cliente@example.com", "acesso@example.com"]);
   });
 });
 
