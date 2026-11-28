@@ -31,6 +31,9 @@ describe("Enel email parser", () => {
       requestNumber: "12345678",
       status: null,
     });
+    expect(parseEnelEmail(
+      "Número da solicitação: 12345678. Sua solicitação foi concluída, mas há uma pendência.",
+    )).toMatchObject({ requestNumber: "12345678", status: null });
   });
 
   it("requires a passing Enel authentication result before automatic processing", () => {

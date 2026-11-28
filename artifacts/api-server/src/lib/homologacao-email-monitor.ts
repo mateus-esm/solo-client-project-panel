@@ -19,7 +19,6 @@ import {
 import { isWhatsAppConfigured, sendText } from "./whatsmiau";
 
 const PAGE_SIZE = 100;
-const MAX_MESSAGES_PER_SYNC = 500;
 const LEASE_MS = 4 * 60 * 1000;
 const ENEL_PORTAL_URL = "https://www.eneldistribuicao.com.br/PortalGD/ENELCE/Acessante/pages/consulta.jsf";
 
@@ -45,7 +44,7 @@ interface GmailMessageList {
   nextPageToken?: string;
 }
 
-function headersToMap(headers: GmailMessage["payload"] extends infer _ ? NonNullable<GmailMessage["payload"]>["headers"] : never) {
+function headersToMap(headers: Array<{ name?: string; value?: string }> | undefined) {
   const result: Record<string, string> = {};
   for (const header of headers ?? []) {
     if (header.name) result[header.name.toLowerCase()] = header.value ?? "";
@@ -80,9 +79,6 @@ async function listNewMessages(sender: string, cursor: Date, accessToken: string
     const page = await fetchGmailJson<GmailMessageList>(`messages?${params.toString()}`, accessToken);
     messages.push(...(page.messages ?? []));
     pageToken = page.nextPageToken;
-    if (messages.length >= MAX_MESSAGES_PER_SYNC && pageToken) {
-      throw new Error("Há mais de 500 mensagens novas para conferir. O cursor foi mantido; rode a sincronização novamente.");
-    }
   } while (pageToken);
   return messages;
 }
@@ -160,7 +156,7 @@ async function sendEventNotification(input: {
       notifiedAt: sent ? new Date() : null,
       ...(sent ? {} : { reviewReason: `Atualização salva; WhatsApp falhou: ${result.error}` }),
     })
-    .where(eq(homologacaoEmailEventsTable.id, input.eventId));
+    .where(eq(homologacaoGmailEventsTable.id, input.eventId));
   return sent ? "sent" : "failed";
 }
 
@@ -190,7 +186,8 @@ async function processGmailMessage(
   const message = await getMessage(ref.id, accessToken);
   const headers = headersToMap(message.payload?.headers);
   const actualSender = emailAddress(headers.from);
-  const receivedAt = message.internalDate ? new Date(Number(message.internalDate)) : null;
+  const timestamp = message.internalDate ? Number(message.internalDate) : Number.NaN;
+  const receivedAt = Number.isFinite(timestamp) ? new Date(timestamp) : null;
   if (!actualSender || !message.id) return "ignored";
   if (receivedAt && receivedAt.getTime() <= cursor.getTime() - 1_000) return "duplicate";
 
@@ -330,12 +327,26 @@ export async function syncEnelGmail(options: { force?: boolean } = {}): Promise<
     let needsReview = 0;
     let unchanged = 0;
     for (const ref of ordered) {
-      const result = await processGmailMessage(
-        ref,
-        settings.senderAddress || DEFAULT_ENEL_SENDER,
-        cursor,
-        accessToken,
-      );
+      let result: Awaited<ReturnType<typeof processGmailMessage>>;
+      try {
+        result = await processGmailMessage(
+          ref,
+          settings.senderAddress || DEFAULT_ENEL_SENDER,
+          cursor,
+          accessToken,
+        );
+      } catch (err) {
+        await db.update(homologacaoGmailEventsTable)
+          .set({
+            outcome: "needs_review",
+            reviewReason: "Não foi possível processar este e-mail. Confira a caixa Gmail e revise o status antes de tentar novamente.",
+          })
+          .where(and(
+            eq(homologacaoGmailEventsTable.gmailMessageId, ref.id),
+            eq(homologacaoGmailEventsTable.outcome, "processing"),
+          ));
+        throw err;
+      }
       if (result === "updated") updated += 1;
       else if (result === "review") needsReview += 1;
       else if (result === "unchanged") unchanged += 1;

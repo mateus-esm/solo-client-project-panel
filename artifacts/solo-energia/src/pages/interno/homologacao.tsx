@@ -167,6 +167,7 @@ export default function HomologacaoPage() {
                 <tr className="border-b border-white/5 text-left text-xs text-muted-foreground">
                   <th className="px-4 py-3 font-medium">Projeto / cliente</th>
                   <th className="px-4 py-3 font-medium">Etapa</th>
+                  <th className="px-4 py-3 font-medium">Status Enel</th>
                   <th className="px-4 py-3 font-medium">Técnico</th>
                   <th className="px-4 py-3 font-medium">Valor</th>
                   <th className="px-4 py-3 font-medium">Forma de pagamento</th>
@@ -187,6 +188,16 @@ export default function HomologacaoPage() {
                     <td className="px-4 py-3">
                       <Badge variant="secondary">{subStageLabel(p)}</Badge>
                       <p className="text-[11px] text-muted-foreground mt-1">{STAGE_LABELS[p.stage] ?? p.stage}</p>
+                    </td>
+                    <td className="px-4 py-3 min-w-48">
+                      {p.enelStatus ? (
+                        <>
+                          <Badge variant="outline" className="border-primary/30 text-primary">{p.enelStatus}</Badge>
+                          <p className="mt-1 text-[11px] text-muted-foreground">
+                            {p.enelStatusUpdatedAt ? new Date(p.enelStatusUpdatedAt).toLocaleString("pt-BR") : "Data indisponível"}
+                          </p>
+                        </>
+                      ) : <span className="text-muted-foreground">Sem atualização da Enel</span>}
                     </td>
                     <td className="px-4 py-3 text-muted-foreground">
                       {p.homologacaoTechnicianId == null

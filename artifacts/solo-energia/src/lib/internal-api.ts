@@ -187,6 +187,8 @@ export interface InternalProject {
   homologacaoPago: boolean;
   homologacaoFormaPagamento: string | null;
   homologacaoPix: string | null;
+  enelStatus?: string | null;
+  enelStatusUpdatedAt?: string | null;
   clientPaymentSummary?: {
     planTotal: number;
     received: number;

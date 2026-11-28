@@ -77,6 +77,7 @@ router.get("/homologacao/gmail/events", async (_req, res) => {
   try {
     const events = await db.select({
       id: homologacaoGmailEventsTable.id,
+      gmailMessageId: homologacaoGmailEventsTable.gmailMessageId,
       sender: homologacaoGmailEventsTable.sender,
       subject: homologacaoGmailEventsTable.subject,
       receivedAt: homologacaoGmailEventsTable.receivedAt,

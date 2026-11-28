@@ -15,6 +15,7 @@ import {
   isValidSubStage,
   defaultSubStage,
   homologacaoTechniciansTable,
+  homologacaoProcessosTable,
   homologacaoProjectContractsTable,
   projectPurchasesTable,
   clientsTable,
@@ -193,6 +194,19 @@ router.get("/projects", async (req, res) => {
         .from(paymentsTable)
         .where(inArray(paymentsTable.projectId, projects.map((p) => p.id)))
       : [];
+    const homologacaoStatusRows = projects.length
+      ? await db
+        .select({
+          projectId: homologacaoProcessosTable.projectId,
+          enelStatus: homologacaoProcessosTable.enelStatus,
+          enelStatusUpdatedAt: homologacaoProcessosTable.enelStatusUpdatedAt,
+        })
+        .from(homologacaoProcessosTable)
+        .where(inArray(homologacaoProcessosTable.projectId, projects.map((p) => p.id)))
+      : [];
+    const homologacaoStatusByProject = new Map(
+      homologacaoStatusRows.map((row) => [row.projectId, row]),
+    );
     const paymentsByProject = new Map<number, typeof paymentRows>();
     for (const row of paymentRows) {
       const list = paymentsByProject.get(row.projectId) ?? [];
@@ -202,6 +216,8 @@ router.get("/projects", async (req, res) => {
     res.json(projects.map((p) => ({
       ...p,
       supply: supplies.get(p.id) ?? EMPTY_SUPPLY,
+      enelStatus: homologacaoStatusByProject.get(p.id)?.enelStatus ?? null,
+      enelStatusUpdatedAt: homologacaoStatusByProject.get(p.id)?.enelStatusUpdatedAt ?? null,
       clientIntakeStatus: intakeStatus.get(p.id) ?? null,
       clientPaymentSummary: summarizeClientPayments(
         p.paymentPlanType,

@@ -40,6 +40,7 @@ interface GmailMonitorStatus {
 
 interface EnelEmailEvent {
   id: number;
+  gmailMessageId: string;
   sender: string;
   subject: string | null;
   receivedAt: string | null;
@@ -99,6 +100,14 @@ function ReviewEvent({
           <p className="mt-1 text-xs text-muted-foreground">
             {dateLabel(event.receivedAt)} · {event.sender}
           </p>
+          <a
+            className="mt-1 inline-flex text-xs text-primary hover:underline"
+            href={`https://mail.google.com/mail/u/0/#all/${encodeURIComponent(event.gmailMessageId)}`}
+            target="_blank"
+            rel="noreferrer"
+          >
+            Abrir mensagem no Gmail
+          </a>
           {event.reviewReason && <p className="mt-2 text-xs text-amber-200">{event.reviewReason}</p>}
         </div>
         <span className="rounded-full border border-amber-400/30 px-2.5 py-1 text-xs text-amber-200">
@@ -335,7 +344,9 @@ export function EnelGmailMonitor({ projects }: { projects: InternalProject[] }) 
           {!status.oauthConfigured && (
             <div className="mt-3 flex gap-2 rounded-xl border border-amber-400/20 bg-amber-400/[0.04] p-3 text-xs text-amber-100">
               <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-              <span>Configure GMAIL_OAUTH_CLIENT_ID e GMAIL_OAUTH_CLIENT_SECRET nos Secrets do Replit para liberar a conexão.</span>
+              <span>
+                Configure GMAIL_OAUTH_CLIENT_ID e GMAIL_OAUTH_CLIENT_SECRET nos Secrets do Replit. No Google Cloud, habilite a Gmail API, crie um cliente OAuth Web e cadastre o endereço de retorno abaixo.
+              </span>
             </div>
           )}
           {status.oauthConfigured && !currentOriginMatchesCallback && !status.connected && (

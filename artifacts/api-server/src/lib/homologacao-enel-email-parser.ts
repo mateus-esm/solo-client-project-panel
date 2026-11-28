@@ -35,19 +35,20 @@ export function extractEnelRequestNumber(text: string): string | null {
 
 export function classifyEnelStatus(text: string): EnelStatus | null {
   const value = normalize(text);
-  if (/\b(?:indeferid[ao]|negad[ao])\b/.test(value)) return "Solicitação negada pela Enel";
-  if (/\bpendencias?\b/.test(value)) return "Pendência solicitada pela Enel";
-  if (/\b(?:aprovad[ao]|deferid[ao])\b/.test(value)) return "Aprovada pela Enel";
+  const matches = new Set<EnelStatus>();
+  if (/\b(?:indeferid[ao]|negad[ao])\b/.test(value)) matches.add("Solicitação negada pela Enel");
+  if (/\bpendencias?\b/.test(value)) matches.add("Pendência solicitada pela Enel");
+  if (/\b(?:aprovad[ao]|deferid[ao])\b/.test(value)) matches.add("Aprovada pela Enel");
   if (
     /(?:solicitacao|processo).{0,240}\b(?:foi\s+)?concluid[ao]\b/.test(value)
     || /\bsolicitacao\s+concluida\b/.test(value)
   ) {
-    return "Solicitação concluída pela Enel";
+    matches.add("Solicitação concluída pela Enel");
   }
   if (/\b(?:em analise|em processamento|aguardando analise)\b/.test(value)) {
-    return "Em análise pela Enel";
+    matches.add("Em análise pela Enel");
   }
-  return null;
+  return matches.size === 1 ? [...matches][0] : null;
 }
 
 export function parseEnelEmail(text: string): ParsedEnelEmail {
@@ -103,7 +104,8 @@ export function stripEmailHtml(html: string): string {
 }
 
 export function extractPlainTextFromGmailPayload(payload: unknown): string {
-  const chunks: string[] = [];
+  const plainChunks: string[] = [];
+  const htmlChunks: string[] = [];
   function visit(value: unknown): void {
     if (!value || typeof value !== "object") return;
     const part = value as {
@@ -112,12 +114,12 @@ export function extractPlainTextFromGmailPayload(payload: unknown): string {
       parts?: unknown[];
     };
     if (part.mimeType === "text/plain" && part.body?.data) {
-      chunks.push(decodeGmailBody(part.body.data));
-    } else if (part.mimeType === "text/html" && part.body?.data && chunks.length === 0) {
-      chunks.push(stripEmailHtml(decodeGmailBody(part.body.data)));
+      plainChunks.push(decodeGmailBody(part.body.data));
+    } else if (part.mimeType === "text/html" && part.body?.data) {
+      htmlChunks.push(stripEmailHtml(decodeGmailBody(part.body.data)));
     }
     for (const child of part.parts ?? []) visit(child);
   }
   visit(payload);
-  return chunks.join("\n").slice(0, 100_000);
+  return (plainChunks.length ? plainChunks : htmlChunks).join("\n").slice(0, 100_000);
 }
