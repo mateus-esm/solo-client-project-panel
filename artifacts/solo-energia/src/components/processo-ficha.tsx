@@ -170,6 +170,7 @@ export function ProcessoFicha({
         throw new Error((err as any).message ?? "Falha no upload");
       }
       const data = await res.json();
+      if (!isAdminView) trackEvent("homologacao_art_invoice_uploaded");
       queryClient.setQueryData(queryKey, data);
       toast({ title: "Nota fiscal da ART anexada" });
     } catch (err) {
