@@ -10,6 +10,7 @@ import clientsRouter from "./clients";
 import plantsRouter from "./plants";
 import stockRouter from "./stock";
 import whatsappRouter from "./whatsapp";
+import homologacaoGmailRouter from "./homologacao-gmail";
 import { indicacoesRouter } from "../sales";
 import { requireAdmin } from "../../lib/adminAuth";
 
@@ -28,6 +29,7 @@ router.use(clientsRouter);
 router.use(plantsRouter);
 router.use(stockRouter);
 router.use(whatsappRouter);
+router.use(homologacaoGmailRouter);
 router.use(indicacoesRouter);
 
 export default router;

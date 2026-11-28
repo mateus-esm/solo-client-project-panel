@@ -39,6 +39,8 @@ export interface Processo {
   kanbanStage: KanbanStage;
   ucNumero: string | null;
   numeroSolicitacao: string | null;
+  enelStatus: string | null;
+  enelStatusUpdatedAt: string | null;
   linksEnel: string | null;
   emailAcompanhamento: string | null;
   datasPrevistas: Record<string, string> | null;

@@ -1,4 +1,4 @@
-import { pgTable, serial, text, integer, timestamp, boolean, jsonb, uniqueIndex } from "drizzle-orm/pg-core";
+import { pgTable, serial, text, integer, timestamp, boolean, jsonb, uniqueIndex, index } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod/v4";
 
@@ -65,6 +65,9 @@ export const homologacaoProcessosTable = pgTable("homologacao_processos", {
   kanbanStage: text("kanban_stage").notNull().default("projeto_eletrico"),
   ucNumero: text("uc_numero"),
   numeroSolicitacao: text("numero_solicitacao"),
+  // Last status read from a trusted Enel email; kept separate from the internal kanban.
+  enelStatus: text("enel_status"),
+  enelStatusUpdatedAt: timestamp("enel_status_updated_at"),
   linksEnel: text("links_enel"),
   emailAcompanhamento: text("email_acompanhamento"),
   // Map kanbanStage -> expected date (YYYY-MM-DD), updated as the process evolves.
@@ -87,6 +90,45 @@ export const insertHomologacaoProcessoSchema = createInsertSchema(
 ).omit({ id: true, createdAt: true, updatedAt: true });
 export type InsertHomologacaoProcesso = z.infer<typeof insertHomologacaoProcessoSchema>;
 export type HomologacaoProcesso = typeof homologacaoProcessosTable.$inferSelect;
+
+export const homologacaoGmailSettingsTable = pgTable("homologacao_gmail_settings", {
+  id: integer("id").primaryKey().default(1),
+  connectedEmail: text("connected_email"),
+  refreshTokenCiphertext: text("refresh_token_ciphertext"),
+  refreshTokenIv: text("refresh_token_iv"),
+  refreshTokenTag: text("refresh_token_tag"),
+  senderAddress: text("sender_address").notNull().default("portaldageracaodistribuida@enel.com"),
+  syncEnabled: boolean("sync_enabled").notNull().default(true),
+  lastSyncAt: timestamp("last_sync_at"),
+  lastSyncStatus: text("last_sync_status").notNull().default("not_connected"),
+  lastSyncError: text("last_sync_error"),
+  oauthStateHash: text("oauth_state_hash"),
+  oauthStateExpiresAt: timestamp("oauth_state_expires_at"),
+  syncLeaseUntil: timestamp("sync_lease_until"),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+export const homologacaoGmailEventsTable = pgTable("homologacao_gmail_events", {
+  id: serial("id").primaryKey(),
+  gmailMessageId: text("gmail_message_id").notNull().unique(),
+  threadId: text("thread_id"),
+  sender: text("sender").notNull(),
+  subject: text("subject"),
+  receivedAt: timestamp("received_at"),
+  requestNumber: text("request_number"),
+  projectId: integer("project_id"),
+  detectedStatus: text("detected_status"),
+  previousStatus: text("previous_status"),
+  outcome: text("outcome").notNull().default("needs_review"),
+  reviewReason: text("review_reason"),
+  notificationStatus: text("notification_status").notNull().default("not_sent"),
+  notifiedAt: timestamp("notified_at"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (table) => [
+  index("IDX_homologacao_gmail_events_created").on(table.createdAt),
+  index("IDX_homologacao_gmail_events_outcome").on(table.outcome, table.createdAt),
+]);
 
 export const homologacaoReminderSettingsTable = pgTable("homologacao_reminder_settings", {
   id: integer("id").primaryKey().default(1),

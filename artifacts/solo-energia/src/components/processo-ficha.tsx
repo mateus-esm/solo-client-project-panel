@@ -242,6 +242,18 @@ export function ProcessoFicha({
         <FileCheck2 className="w-4 h-4 text-primary" /> Ficha do Processo — Enel
       </h2>
 
+      {merged.enelStatus && (
+        <div className="mb-5 rounded-2xl border border-primary/20 bg-primary/[0.04] p-4" data-testid={`status-enel-email-${projectId}`}>
+          <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Última atualização recebida da Enel</p>
+          <p className="mt-1 text-sm font-semibold text-foreground">{merged.enelStatus}</p>
+          {merged.enelStatusUpdatedAt && (
+            <p className="mt-1 text-xs text-muted-foreground">
+              Recebida em {formatTimestamp(merged.enelStatusUpdatedAt)}
+            </p>
+          )}
+        </div>
+      )}
+
       {missingDetails.length > 0 ? (
         <div className="mb-5 rounded-2xl border border-amber-400/25 bg-amber-400/5 p-4" data-testid={`status-missing-required-details-${projectId}`}>
           <p className="text-sm font-medium text-amber-300 flex items-center gap-2">
