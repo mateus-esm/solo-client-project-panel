@@ -50,14 +50,18 @@ async function semearSeVazio(): Promise<void> {
       .from(notificationTemplatesTable)
       .limit(1);
     if (algum) {
-      // New homologation workflow also needs its starter in existing libraries.
+      // New workflows need their starter templates in existing libraries.
       // Preserve all user edits and do not restore other removed templates.
-      const homologationOffer = NOTIFICATION_TEMPLATES.find((t) => t.code === "HOM-04")!;
-      await db.insert(notificationTemplatesTable).values({
-        ...homologationOffer,
-        vars: homologationOffer.vars as NotificationTemplateVar[],
-        ativo: true,
-      }).onConflictDoNothing();
+      const workflowStarters = NOTIFICATION_TEMPLATES.filter((t) =>
+        ["HOM-04", "LOG-05"].includes(t.code),
+      );
+      await db.insert(notificationTemplatesTable).values(
+        workflowStarters.map((template) => ({
+          ...template,
+          vars: template.vars as NotificationTemplateVar[],
+          ativo: true,
+        })),
+      ).onConflictDoNothing();
       return;
     }
 

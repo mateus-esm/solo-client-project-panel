@@ -299,7 +299,7 @@ router.get("/whatsapp/:projectId/contexto", async (req, res) => {
       concessionaria: plant?.concessionaria ?? "Enel",
       transportadora: compra?.transportadora ?? project.trackingCarrier ?? "",
       codigoRastreio: compra?.rastreio ?? project.trackingCode ?? "",
-      linkPortal: process.env.PORTAL_URL ?? "",
+      linkPortal: process.env.PORTAL_URL?.replace(/\/+$/, "") ?? "",
       linkFormulario: getClientIntakeUrl(projectId),
       linkMonitoramento: plant?.monitoramento ?? "",
       tecnicoHomologacao: homologacaoTechnician?.name ?? "",

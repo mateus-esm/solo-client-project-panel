@@ -6,6 +6,7 @@ import {
   Send, Mail, Smartphone, Link2, UserPlus,
 } from "lucide-react";
 import { useAdminLogout } from "@/hooks/use-admin-auth";
+import { NotificarWhatsApp } from "@/components/notificar-whatsapp";
 import logoLight from "@assets/001_1775433962945.png";
 
 const STEPS = ["", "Onboarding", "Projeto Técnico", "Homologação", "Logística", "Execução", "Ativação", "Treinamento"];
@@ -577,6 +578,7 @@ function DocumentosTab({ projectId, docs, onRefresh }: { projectId: number; docs
   const [adding, setAdding] = useState(false);
   const [deleting, setDeleting] = useState<number | null>(null);
   const [uploading, setUploading] = useState<number | null>(null);
+  const [notifyingDocument, setNotifyingDocument] = useState<number | null>(null);
   const fileRefs = useRef<Record<number, HTMLInputElement | null>>({});
 
   async function addDoc() {
@@ -632,13 +634,33 @@ function DocumentosTab({ projectId, docs, onRefresh }: { projectId: number; docs
     <div className="space-y-6">
       <div className="flex justify-between items-center">
         <p className="text-sm text-muted-foreground">{docs.length} documento{docs.length !== 1 ? "s" : ""}</p>
-        <button
-          onClick={() => setShowAdd(!showAdd)}
-          className="flex items-center gap-2 px-3 py-2 text-sm font-bold rounded-xl transition-all hover:opacity-90 text-white"
-          style={{ background: "var(--brand-gradient)" }}
-        >
-          <Plus className="w-4 h-4" /> Adicionar Slot
-        </button>
+        <div className="flex gap-2">
+          <button
+            onClick={() => {
+              setNewDoc({
+                name: "Nota Fiscal do Produto",
+                category: "intra_projeto",
+                displayCategory: "fiscal",
+                required: false,
+                description: "Nota fiscal dos equipamentos do projeto.",
+              });
+              setShowAdd(true);
+            }}
+            className="flex items-center gap-2 px-3 py-2 text-sm font-bold rounded-xl border border-primary/30 text-primary hover:bg-primary/10 transition-colors"
+          >
+            <Plus className="w-4 h-4" /> Adicionar NF do produto
+          </button>
+          <button
+            onClick={() => {
+              setNewDoc({ name: "", category: "entrada", displayCategory: "cliente", required: false, description: "" });
+              setShowAdd(!showAdd);
+            }}
+            className="flex items-center gap-2 px-3 py-2 text-sm font-bold rounded-xl transition-all hover:opacity-90 text-white"
+            style={{ background: "var(--brand-gradient)" }}
+          >
+            <Plus className="w-4 h-4" /> Adicionar Slot
+          </button>
+        </div>
       </div>
 
       {showAdd && (
@@ -704,7 +726,8 @@ function DocumentosTab({ projectId, docs, onRefresh }: { projectId: number; docs
             </h3>
             <div className="space-y-2">
               {catDocs.map((doc) => (
-                <div key={doc.id} className="glass-card rounded-2xl p-4 flex items-center gap-3">
+                <div key={doc.id} className="space-y-2">
+                <div className="glass-card rounded-2xl p-4 flex items-center gap-3">
                   <div className="w-9 h-9 rounded-xl bg-secondary flex items-center justify-center shrink-0">
                     <FileText className={`w-4 h-4 ${doc.type === "available_download" ? "text-green-400" : "text-muted-foreground"}`} />
                   </div>
@@ -746,6 +769,38 @@ function DocumentosTab({ projectId, docs, onRefresh }: { projectId: number; docs
                       {deleting === doc.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
                     </button>
                   </div>
+                </div>
+                {cat === "fiscal" && doc.type === "available_download" && doc.fileUrl && (
+                  <div className="pl-3">
+                    {notifyingDocument === doc.id ? (
+                      <div className="space-y-2">
+                        <p className="text-xs text-muted-foreground">
+                          Revise a mensagem e envie manualmente para o grupo de homologação. A NF ficará no Portal do Cliente.
+                        </p>
+                        <NotificarWhatsApp
+                          projectId={projectId}
+                          initialTemplateCode="LOG-05"
+                          initialDestinationId="grupo:cliente"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setNotifyingDocument(null)}
+                          className="text-xs text-muted-foreground hover:text-foreground"
+                        >
+                          Fechar notificação
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setNotifyingDocument(doc.id)}
+                        className="text-xs font-semibold text-primary hover:underline"
+                      >
+                        Avisar grupo de homologação que a NF está no portal
+                      </button>
+                    )}
+                  </div>
+                )}
                 </div>
               ))}
             </div>

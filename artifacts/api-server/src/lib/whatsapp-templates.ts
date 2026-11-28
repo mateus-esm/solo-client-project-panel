@@ -420,6 +420,25 @@ Agora seguimos para a etapa de logística e expedição do material.
 Assim que recebermos a previsão da transportadora, informaremos por aqui. ⚡`,
   },
   {
+    code: "LOG-05",
+    categoria: "Logística / Equipamentos",
+    nome: "NF do produto disponível no portal",
+    quandoUsar: "Depois de anexar a nota fiscal do produto ao projeto",
+    publico: "cliente",
+    vars: [
+      NOME,
+      { key: "linkPortal", label: "Link do portal do cliente", auto: "linkPortal" },
+    ],
+    body: `📄 *Nota fiscal disponível no portal*
+
+Olá, {{nome}}! A nota fiscal dos equipamentos do seu projeto já está disponível no Portal Solo.
+
+Acesse com o seu e-mail cadastrado e o código de verificação. No portal, abra *Documentos → Notas Fiscais* para consultar e baixar o arquivo:
+{{linkPortal}}/login
+
+— Equipe Solo Energia`,
+  },
+  {
     code: "LOG-03",
     categoria: "Logística / Equipamentos",
     nome: "Material em trânsito",
