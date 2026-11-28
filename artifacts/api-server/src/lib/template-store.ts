@@ -53,13 +53,14 @@ async function semearSeVazio(): Promise<void> {
       // New workflows need their starter templates in existing libraries.
       // Preserve all user edits and do not restore other removed templates.
       const workflowStarters = NOTIFICATION_TEMPLATES.filter((t) =>
-        ["HOM-04", "LOG-05"].includes(t.code),
+        ["HOM-04", "LOG-07"].includes(t.code),
       );
       await db.insert(notificationTemplatesTable).values(
         workflowStarters.map((template) => ({
           ...template,
           vars: template.vars as NotificationTemplateVar[],
           ativo: true,
+          sortOrder: NOTIFICATION_TEMPLATES.indexOf(template),
         })),
       ).onConflictDoNothing();
       return;

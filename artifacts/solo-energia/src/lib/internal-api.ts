@@ -381,6 +381,7 @@ export interface Purchase {
   observacoes: string | null;
   supplierNotifiedAt: string | null;
   supplierQuoteRequestedAt: string | null;
+  invoiceDocument?: { id: number; name: string; fileUrl: string | null; uploadedAt: string | null } | null;
   serviceId: number | null;
   entregaTipo: "entrega" | "retirada";
   createdAt: string;

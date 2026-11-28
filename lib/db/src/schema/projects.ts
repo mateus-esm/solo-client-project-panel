@@ -1,4 +1,4 @@
-import { pgTable, serial, text, integer, real, timestamp, boolean, jsonb } from "drizzle-orm/pg-core";
+import { pgTable, serial, text, integer, real, timestamp, boolean, jsonb, uniqueIndex } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod/v4";
 
@@ -116,6 +116,8 @@ export type Project = typeof projectsTable.$inferSelect;
 export const documentsTable = pgTable("documents", {
   id: serial("id").primaryKey(),
   projectId: integer("project_id").notNull(),
+  /** Links an uploaded equipment invoice to its purchase while keeping it in the client document portal. */
+  purchaseId: integer("purchase_id"),
   name: text("name").notNull(),
   type: text("type").notNull(),
   category: text("category").notNull().default("entrada"),
@@ -126,7 +128,9 @@ export const documentsTable = pgTable("documents", {
   objectPath: text("object_path"),
   uploadedAt: timestamp("uploaded_at"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
-});
+}, (table) => [
+  uniqueIndex("UQ_documents_purchase_id").on(table.purchaseId),
+]);
 
 export const insertDocumentSchema = createInsertSchema(documentsTable).omit({ id: true, createdAt: true });
 export type InsertDocument = z.infer<typeof insertDocumentSchema>;

@@ -3,6 +3,7 @@ import { db } from "@workspace/db";
 import {
   suppliersTable,
   projectPurchasesTable,
+  documentsTable,
   projectsTable,
   insertSupplierSchema,
   insertPurchaseSchema,
@@ -15,8 +16,11 @@ import { z } from "zod/v4";
 import { sendWhatsApp } from "../../lib/messaging";
 import { loadMaterialChain, formatMaterialList } from "../../lib/service-materials";
 import { supplierQuotePlantLines } from "../../lib/supplier-quote";
+import { ObjectStorageService, ObjectNotFoundError } from "../../lib/objectStorage";
 
 const router: IRouter = Router();
+const objectStorage = new ObjectStorageService();
+const INVOICE_TYPES = ["application/pdf", "image/jpeg", "image/png", "image/jpg"] as const;
 
 function asObject(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value)
@@ -265,19 +269,132 @@ router.get("/projects/:id/purchases", async (req, res) => {
       .select({
         purchase: projectPurchasesTable,
         supplierName: suppliersTable.name,
+        invoice: {
+          id: documentsTable.id,
+          name: documentsTable.name,
+          fileUrl: documentsTable.fileUrl,
+          uploadedAt: documentsTable.uploadedAt,
+        },
       })
       .from(projectPurchasesTable)
       .leftJoin(suppliersTable, eq(projectPurchasesTable.supplierId, suppliersTable.id))
       .innerJoin(projectsTable, eq(projectPurchasesTable.projectId, projectsTable.id))
+      .leftJoin(documentsTable, eq(documentsTable.purchaseId, projectPurchasesTable.id))
       .where(eq(projectPurchasesTable.projectId, projectId))
       .orderBy(asc(projectPurchasesTable.id));
     res.json(rows.map((r) => ({
       ...r.purchase,
       supplierName: r.supplierName ?? "(removido)",
+      invoiceDocument: r.invoice?.id ? r.invoice : null,
     })));
   } catch (err) {
     req.log.error({ err }, "Failed to list purchases");
     res.status(500).json({ message: "Internal server error" });
+  }
+});
+
+const invoiceUploadUrlSchema = z.object({
+  name: z.string().trim().min(1).max(240),
+  contentType: z.enum(INVOICE_TYPES),
+  size: z.number().int().positive().max(10 * 1024 * 1024),
+});
+
+router.post("/purchases/:id/invoice/upload-url", async (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    const parsed = invoiceUploadUrlSchema.safeParse(req.body);
+    if (!Number.isInteger(id) || id < 1 || !parsed.success) {
+      res.status(400).json({ message: "Arquivo de NF inválido. Envie PDF, JPG ou PNG de até 10 MB." });
+      return;
+    }
+    const [purchase] = await db
+      .select({ id: projectPurchasesTable.id })
+      .from(projectPurchasesTable)
+      .where(eq(projectPurchasesTable.id, id))
+      .limit(1);
+    if (!purchase) {
+      res.status(404).json({ message: "Compra não encontrada" });
+      return;
+    }
+    const uploadURL = await objectStorage.getObjectEntityUploadURL();
+    const objectPath = objectStorage.normalizeObjectEntityPath(uploadURL);
+    res.json({ uploadURL, objectPath });
+  } catch (err) {
+    req.log.error({ err }, "Failed to create purchase invoice upload URL");
+    res.status(500).json({ message: "Não foi possível preparar o envio da NF" });
+  }
+});
+
+router.post("/purchases/:id/invoice", async (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    const parsed = z.object({
+      objectPath: z.string().regex(/^\/objects\/uploads\/[a-f0-9-]+$/i),
+      name: z.string().trim().min(1).max(180),
+    }).safeParse(req.body);
+    if (!Number.isInteger(id) || id < 1 || !parsed.success) {
+      res.status(400).json({ message: "Dados do arquivo inválidos" });
+      return;
+    }
+    const [purchase] = await db
+      .select()
+      .from(projectPurchasesTable)
+      .where(eq(projectPurchasesTable.id, id))
+      .limit(1);
+    if (!purchase) {
+      res.status(404).json({ message: "Compra não encontrada" });
+      return;
+    }
+
+    try {
+      await objectStorage.getObjectEntityFile(parsed.data.objectPath);
+    } catch (err) {
+      if (err instanceof ObjectNotFoundError) {
+        res.status(400).json({ message: "O arquivo ainda não chegou ao armazenamento. Tente enviar novamente." });
+        return;
+      }
+      throw err;
+    }
+
+    const [existing] = await db
+      .select()
+      .from(documentsTable)
+      .where(eq(documentsTable.purchaseId, id))
+      .limit(1);
+    const values = {
+      projectId: purchase.projectId,
+      purchaseId: id,
+      name: "Nota Fiscal do Produto",
+      type: "available_download",
+      category: "intra_projeto",
+      displayCategory: "fiscal",
+      required: false,
+      description: `Nota fiscal dos equipamentos — compra: ${purchase.descricao} — arquivo: ${parsed.data.name}`,
+      fileUrl: `/api/storage${parsed.data.objectPath}`,
+      objectPath: parsed.data.objectPath,
+      uploadedAt: new Date(),
+    };
+    const [document] = existing
+      ? await db.update(documentsTable).set({ ...values, createdAt: existing.createdAt }).where(eq(documentsTable.id, existing.id)).returning()
+      : await db.insert(documentsTable).values(values).returning();
+
+    if (existing?.objectPath && existing.objectPath !== parsed.data.objectPath) {
+      try {
+        const oldFile = await objectStorage.getObjectEntityFile(existing.objectPath);
+        await oldFile.delete();
+      } catch (err) {
+        req.log.warn({ err, documentId: existing.id }, "Could not remove replaced purchase invoice object");
+      }
+    }
+    res.status(existing ? 200 : 201).json({
+      id: document.id,
+      name: document.name,
+      fileUrl: document.fileUrl,
+      uploadedAt: document.uploadedAt?.toISOString() ?? null,
+    });
+  } catch (err) {
+    req.log.error({ err }, "Failed to link purchase invoice to client documents");
+    res.status(500).json({ message: "Não foi possível vincular a NF à compra" });
   }
 });
 
@@ -560,7 +677,14 @@ router.delete("/purchases/:id", async (req, res) => {
       return;
     }
     const effectiveBefore = await snapshotEffectiveCategories(current.projectId);
-    await db.delete(projectPurchasesTable).where(eq(projectPurchasesTable.id, id));
+    await db.transaction(async (tx) => {
+      // Keep the NF visible in the client portal even if an admin removes its
+      // purchase record; only clear the optional purchase association.
+      await tx.update(documentsTable)
+        .set({ purchaseId: null })
+        .where(eq(documentsTable.purchaseId, id));
+      await tx.delete(projectPurchasesTable).where(eq(projectPurchasesTable.id, id));
+    });
     await recomputeProjectCosts(current.projectId, [current.categoria], effectiveBefore);
     res.status(204).end();
   } catch (err) {

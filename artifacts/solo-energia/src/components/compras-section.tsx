@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { Plus, Trash2, ShoppingCart, Truck, PackageCheck, MessageCircle } from "lucide-react";
+import { Plus, Trash2, ShoppingCart, Truck, PackageCheck, MessageCircle, Upload, FileText, ExternalLink } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -20,6 +20,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
+import { NotificarWhatsApp } from "@/components/notificar-whatsapp";
 import {
   api,
   formatBRL,
@@ -414,6 +415,91 @@ function NotifySupplierDialog({
   );
 }
 
+function PurchaseInvoiceActions({
+  purchase,
+  invalidateKeys,
+}: {
+  purchase: Purchase;
+  invalidateKeys: unknown[][];
+}) {
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [uploading, setUploading] = useState(false);
+  const queryClient = useQueryClient();
+  const { toast } = useToast();
+
+  async function uploadInvoice(file: File) {
+    setUploading(true);
+    try {
+      const { uploadURL, objectPath } = await api.post<{ uploadURL: string; objectPath: string }>(
+        `/internal/purchases/${purchase.id}/invoice/upload-url`,
+        { name: file.name, contentType: file.type, size: file.size },
+      );
+      const stored = await fetch(uploadURL, {
+        method: "PUT",
+        headers: { "Content-Type": file.type },
+        body: file,
+      });
+      if (!stored.ok) throw new Error("O arquivo não foi enviado ao armazenamento.");
+      await api.post(`/internal/purchases/${purchase.id}/invoice`, {
+        objectPath,
+        name: file.name,
+      });
+      invalidateKeys.forEach((key) => queryClient.invalidateQueries({ queryKey: key }));
+      toast({ title: "NF vinculada à compra e disponível no Portal do Cliente" });
+    } catch (err) {
+      toast({
+        title: "Não foi possível anexar a NF",
+        description: err instanceof Error ? err.message : "Tente novamente.",
+        variant: "destructive",
+      });
+    } finally {
+      setUploading(false);
+      if (fileRef.current) fileRef.current.value = "";
+    }
+  }
+
+  return (
+    <>
+      <input
+        ref={fileRef}
+        type="file"
+        accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
+        className="hidden"
+        aria-label={`Selecionar NF para ${purchase.descricao}`}
+        onChange={(event) => {
+          const file = event.target.files?.[0];
+          if (!file) return;
+          if (file.size > 10 * 1024 * 1024) {
+            toast({ title: "Arquivo muito grande", description: "O limite é 10 MB.", variant: "destructive" });
+            event.target.value = "";
+            return;
+          }
+          if (!["application/pdf", "image/jpeg", "image/png", "image/jpg"].includes(file.type)) {
+            toast({ title: "Formato não permitido", description: "Envie um PDF, JPG ou PNG.", variant: "destructive" });
+            event.target.value = "";
+            return;
+          }
+          if (purchase.invoiceDocument && !window.confirm("Substituir a NF já vinculada a esta compra?")) {
+            event.target.value = "";
+            return;
+          }
+          void uploadInvoice(file);
+        }}
+      />
+      <Button
+        size="sm"
+        variant={purchase.invoiceDocument ? "outline" : "secondary"}
+        className="h-7 text-xs"
+        disabled={uploading}
+        onClick={() => fileRef.current?.click()}
+      >
+        <Upload className="w-3 h-3 mr-1" />
+        {uploading ? "Enviando NF…" : purchase.invoiceDocument ? "Substituir NF" : "Anexar NF do produto"}
+      </Button>
+    </>
+  );
+}
+
 // ─── Seção principal ──────────────────────────────────────────────────────────
 
 export function ComprasSection({
@@ -433,6 +519,7 @@ export function ComprasSection({
   const [action, setAction] = useState<{ purchase: Purchase; kind: ActionKind } | null>(null);
   const [notifyPurchase, setNotifyPurchase] = useState<Purchase | null>(null);
   const [quotePurchase, setQuotePurchase] = useState<Purchase | null>(null);
+  const [notifyInvoicePurchaseId, setNotifyInvoicePurchaseId] = useState<number | null>(null);
   const queryClient = useQueryClient();
   const { toast } = useToast();
 
@@ -530,7 +617,7 @@ export function ComprasSection({
                     </p>
                   )}
                 </div>
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex flex-wrap items-center justify-end gap-2 max-w-[60%] shrink-0">
                   {p.status === "cotacao" && (
                     <>
                       <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => setQuotePurchase(p)}>
@@ -559,6 +646,17 @@ export function ComprasSection({
                       Confirmar recebimento
                     </Button>
                   )}
+                  <PurchaseInvoiceActions purchase={p} invalidateKeys={allKeys} />
+                  {p.invoiceDocument?.fileUrl && (
+                    <a
+                      href={p.invoiceDocument.fileUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center rounded-md border border-white/10 px-2 py-1 text-xs text-muted-foreground hover:text-foreground"
+                    >
+                      <FileText className="w-3 h-3 mr-1" /> Ver NF <ExternalLink className="w-3 h-3 ml-1" />
+                    </a>
+                  )}
                   <button
                     className="opacity-0 group-hover:opacity-100 text-muted-foreground hover:text-destructive transition-opacity"
                     onClick={() => deleteMutation.mutate(p.id)}
@@ -568,6 +666,34 @@ export function ComprasSection({
                   </button>
                 </div>
               </div>
+              {p.invoiceDocument && (
+                <div className="mt-3 border-t border-white/5 pt-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs text-primary">NF vinculada · visível em Documentos → Notas Fiscais no portal</span>
+                    {notifyInvoicePurchaseId === p.id ? (
+                      <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={() => setNotifyInvoicePurchaseId(null)}>
+                        Fechar
+                      </Button>
+                    ) : (
+                      <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => setNotifyInvoicePurchaseId(p.id)}>
+                        <MessageCircle className="w-3 h-3 mr-1" /> Avisar cliente no grupo do projeto
+                      </Button>
+                    )}
+                  </div>
+                  {notifyInvoicePurchaseId === p.id && (
+                    <div className="mt-3">
+                      <p className="text-xs text-muted-foreground mb-2">
+                        Revise a mensagem e confirme o envio. Ela inclui o link do portal e o caminho para baixar a NF.
+                      </p>
+                      <NotificarWhatsApp
+                        projectId={projectId}
+                        initialTemplateCode="LOG-07"
+                        initialDestinationId="grupo:cliente"
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           ))}
         </div>

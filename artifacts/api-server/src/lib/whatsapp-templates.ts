@@ -420,7 +420,7 @@ Agora seguimos para a etapa de logística e expedição do material.
 Assim que recebermos a previsão da transportadora, informaremos por aqui. ⚡`,
   },
   {
-    code: "LOG-05",
+    code: "LOG-07",
     categoria: "Logística / Equipamentos",
     nome: "NF do produto disponível no portal",
     quandoUsar: "Depois de anexar a nota fiscal do produto ao projeto",
