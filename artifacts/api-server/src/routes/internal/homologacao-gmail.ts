@@ -8,12 +8,10 @@ import {
 } from "@workspace/db";
 import { ENEL_STATUSES } from "../../lib/homologacao-enel-email-parser";
 import {
-  createGmailAuthorizationUrl,
-  disconnectGmail,
   getGmailConnectionStatus,
   getOrCreateGmailSettings,
   updateGmailMonitorSettings,
-} from "../../lib/homologacao-gmail-oauth";
+} from "../../lib/homologacao-gmail-connector";
 import {
   resolveEnelEmailEvent,
   retryEnelEmailNotification,
@@ -25,26 +23,9 @@ const router: IRouter = Router();
 router.get("/homologacao/gmail/status", async (_req, res) => {
   try {
     const settings = await getOrCreateGmailSettings();
-    res.json(getGmailConnectionStatus(settings));
+    res.json(await getGmailConnectionStatus(settings));
   } catch (err) {
     res.status(500).json({ message: err instanceof Error ? err.message : "Falha ao consultar Gmail." });
-  }
-});
-
-router.get("/homologacao/gmail/connect", async (_req, res) => {
-  try {
-    res.redirect(302, await createGmailAuthorizationUrl());
-  } catch (err) {
-    res.status(503).json({ message: err instanceof Error ? err.message : "Não foi possível iniciar a conexão Gmail." });
-  }
-});
-
-router.post("/homologacao/gmail/disconnect", async (_req, res) => {
-  try {
-    await disconnectGmail();
-    res.json({ ok: true });
-  } catch (err) {
-    res.status(500).json({ message: err instanceof Error ? err.message : "Falha ao desconectar Gmail." });
   }
 });
 

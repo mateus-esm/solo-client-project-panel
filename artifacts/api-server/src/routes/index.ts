@@ -11,7 +11,6 @@ import adminRouter from "./admin";
 import internalRouter from "./internal";
 import homologacaoRouter from "./homologacao";
 import installerRouter from "./installer";
-import homologacaoGmailCallbackRouter from "./homologacao-gmail-callback";
 
 const router: IRouter = Router();
 
@@ -24,9 +23,6 @@ router.use(storageRouter);
 router.use(chatRouter);
 router.use(schedulingRouter);
 router.use(adminRouter);
-// OAuth state is one-time, short-lived, and validated by the callback handler;
-// Google must be able to return here without an admin session cookie.
-router.use(homologacaoGmailCallbackRouter);
 router.use("/internal", internalRouter);
 router.use(homologacaoRouter);
 router.use(installerRouter);

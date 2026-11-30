@@ -8,7 +8,11 @@ import {
   whatsappGroupsTable,
   whatsappSendsTable,
 } from "@workspace/db";
-import { getAuthorizedGmailAccessToken, getOrCreateGmailSettings, fetchGmailJson } from "./homologacao-gmail-oauth";
+import {
+  fetchGmailJson,
+  getGmailProfile,
+  getOrCreateGmailSettings,
+} from "./homologacao-gmail-connector";
 import {
   DEFAULT_ENEL_SENDER,
   extractPlainTextFromGmailPayload,
@@ -69,22 +73,22 @@ function gmailAfterQuery(cursor: Date): string {
   return `after:${Math.max(0, Math.floor((cursor.getTime() - 2_000) / 1_000))}`;
 }
 
-async function listNewMessages(sender: string, cursor: Date, accessToken: string): Promise<GmailMessageRef[]> {
+async function listNewMessages(sender: string, cursor: Date): Promise<GmailMessageRef[]> {
   const q = `from:${sender} ${gmailAfterQuery(cursor)}`;
   const messages: GmailMessageRef[] = [];
   let pageToken: string | undefined;
   do {
     const params = new URLSearchParams({ q, maxResults: String(PAGE_SIZE) });
     if (pageToken) params.set("pageToken", pageToken);
-    const page = await fetchGmailJson<GmailMessageList>(`messages?${params.toString()}`, accessToken);
+    const page = await fetchGmailJson<GmailMessageList>(`messages?${params.toString()}`);
     messages.push(...(page.messages ?? []));
     pageToken = page.nextPageToken;
   } while (pageToken);
   return messages;
 }
 
-async function getMessage(messageId: string, accessToken: string): Promise<GmailMessage> {
-  return fetchGmailJson<GmailMessage>(`messages/${encodeURIComponent(messageId)}?format=full`, accessToken);
+async function getMessage(messageId: string): Promise<GmailMessage> {
+  return fetchGmailJson<GmailMessage>(`messages/${encodeURIComponent(messageId)}?format=full`);
 }
 
 function buildGroupMessage(input: { clientName: string; requestNumber: string; status: string }): string {
@@ -181,9 +185,8 @@ async function processGmailMessage(
   ref: GmailMessageRef,
   sender: string,
   cursor: Date,
-  accessToken: string,
 ): Promise<"updated" | "review" | "unchanged" | "ignored" | "duplicate"> {
-  const message = await getMessage(ref.id, accessToken);
+  const message = await getMessage(ref.id);
   const headers = headersToMap(message.payload?.headers);
   const actualSender = emailAddress(headers.from);
   const timestamp = message.internalDate ? Number(message.internalDate) : Number.NaN;
@@ -293,11 +296,23 @@ export interface EnelSyncResult {
 
 export async function syncEnelGmail(options: { force?: boolean } = {}): Promise<EnelSyncResult> {
   const settings = await getOrCreateGmailSettings();
-  if (!settings.connectedEmail || !settings.refreshTokenCiphertext) {
-    return { ok: false, message: "Conecte uma conta Gmail antes de sincronizar." };
-  }
   if (!settings.syncEnabled && !options.force) {
     return { ok: false, message: "A sincronização está pausada." };
+  }
+  let connectedEmail: string;
+  try {
+    connectedEmail = (await getGmailProfile()).emailAddress!.trim().toLowerCase();
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "O conector Gmail do Replit não está disponível.";
+    await db.update(homologacaoGmailSettingsTable)
+      .set({
+        lastSyncStatus: "failed",
+        lastSyncError: message.slice(0, 300),
+        syncLeaseUntil: null,
+        updatedAt: new Date(),
+      })
+      .where(eq(homologacaoGmailSettingsTable.id, settings.id));
+    return { ok: false, message };
   }
   const now = new Date();
   const [lease] = await db.update(homologacaoGmailSettingsTable)
@@ -305,11 +320,11 @@ export async function syncEnelGmail(options: { force?: boolean } = {}): Promise<
       syncLeaseUntil: new Date(now.getTime() + LEASE_MS),
       lastSyncStatus: "syncing",
       lastSyncError: null,
+      connectedEmail,
       updatedAt: now,
     })
     .where(and(
       eq(homologacaoGmailSettingsTable.id, settings.id),
-      eq(homologacaoGmailSettingsTable.connectedEmail, settings.connectedEmail),
       or(
         isNull(homologacaoGmailSettingsTable.syncLeaseUntil),
         lt(homologacaoGmailSettingsTable.syncLeaseUntil, now),
@@ -320,8 +335,7 @@ export async function syncEnelGmail(options: { force?: boolean } = {}): Promise<
 
   try {
     const cursor = settings.lastSyncAt ?? now;
-    const accessToken = await getAuthorizedGmailAccessToken(settings);
-    const refs = await listNewMessages(settings.senderAddress || DEFAULT_ENEL_SENDER, cursor, accessToken);
+    const refs = await listNewMessages(settings.senderAddress || DEFAULT_ENEL_SENDER, cursor);
     const ordered = [...refs].reverse();
     let updated = 0;
     let needsReview = 0;
@@ -333,7 +347,6 @@ export async function syncEnelGmail(options: { force?: boolean } = {}): Promise<
           ref,
           settings.senderAddress || DEFAULT_ENEL_SENDER,
           cursor,
-          accessToken,
         );
       } catch (err) {
         await db.update(homologacaoGmailEventsTable)
@@ -356,6 +369,7 @@ export async function syncEnelGmail(options: { force?: boolean } = {}): Promise<
         lastSyncAt: new Date(),
         lastSyncStatus: "ok",
         lastSyncError: null,
+        connectedEmail,
         syncLeaseUntil: null,
         updatedAt: new Date(),
       })
@@ -468,11 +482,7 @@ export async function startEnelGmailMonitor(intervalMs = 5 * 60_000): Promise<vo
       .catch(() => undefined)
       .finally(() => { running = false; });
   };
-  const [settings] = await db.select({ connectedEmail: homologacaoGmailSettingsTable.connectedEmail })
-    .from(homologacaoGmailSettingsTable)
-    .where(eq(homologacaoGmailSettingsTable.id, 1))
-    .limit(1);
-  if (settings?.connectedEmail) tick();
+  tick();
   const timer = setInterval(tick, intervalMs);
   timer.unref();
 }
