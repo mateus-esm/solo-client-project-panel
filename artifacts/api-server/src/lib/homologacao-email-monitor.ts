@@ -473,7 +473,7 @@ export async function retryEnelEmailNotification(eventId: number): Promise<"sent
   });
 }
 
-export async function startEnelGmailMonitor(intervalMs = 5 * 60_000): Promise<void> {
+export async function startEnelGmailMonitor(intervalMs = 2 * 60 * 60_000): Promise<void> {
   let running = false;
   const tick = () => {
     if (running) return;
