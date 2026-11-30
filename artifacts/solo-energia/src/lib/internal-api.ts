@@ -575,6 +575,8 @@ export interface ServiceItem {
   contratoTermos: string | null;
   contratoConteudo: string | null;
   contratoVersao: number | null;
+  contratoTemplateCode: string | null;
+  contratoTemplateVersao: number | null;
   contratoAssinadoEm: string | null;
   contratoAssinadoPor: string | null;
   contratoAssinadoCpf: string | null;

@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
   buildServiceContract,
+  CONTRACT_TEMPLATE_DEFINITIONS,
   isValidCpf,
+  renderContractTemplate,
   sendServiceProposalSchema,
   signServiceContractSchema,
+  validateContractTemplateBody,
 } from "../service-proposal";
 
 describe("service proposal and signature rules", () => {
@@ -52,6 +55,7 @@ describe("service proposal and signature rules", () => {
   });
 
   it("builds a service-specific contract snapshot with its exact agreed terms", () => {
+    const template = CONTRACT_TEMPLATE_DEFINITIONS.find((item) => item.code === "service_installation")!;
     const snapshot = buildServiceContract(
       {
         name: "Instalação | Cliente Exemplo",
@@ -65,13 +69,35 @@ describe("service proposal and signature rules", () => {
         contratoTermos: "Usar o portal e registrar todas as evidências do serviço.",
       },
       3,
+      template,
+      5,
+      "Mateus Maia · Projeto #42",
     );
 
-    expect(snapshot).toContain("Versão: 3");
+    expect(snapshot).toContain("Versão do contrato: 3 (modelo 5)");
+    expect(snapshot).toContain("Mateus Maia · Projeto #42");
     expect(snapshot).toContain("Equipe contratada: Equipe Solar");
     expect(snapshot).toContain("Valor acordado: R$");
     expect(snapshot).toContain("Pagamento após conclusão e envio das evidências.");
     expect(snapshot).toContain("Utilizar o portal da equipe");
     expect(snapshot).toContain("requer revisão jurídica");
+  });
+
+  it("uses distinct editable defaults for installation and homologation", () => {
+    const installation = CONTRACT_TEMPLATE_DEFINITIONS.find((item) => item.code === "service_installation")!;
+    const homologation = CONTRACT_TEMPLATE_DEFINITIONS.find((item) => item.code === "homologation")!;
+    expect(installation.body).toContain("3. OBRIGAÇÕES DA EQUIPE");
+    expect(homologation.body).toContain("3. USO DO PORTAL E DOS ARQUIVOS");
+    expect(validateContractTemplateBody("homologation", installation.body)).not.toHaveLength(0);
+  });
+
+  it("rejects missing mandatory variables and resolves a complete template", () => {
+    const template = CONTRACT_TEMPLATE_DEFINITIONS.find((item) => item.code === "homologation")!;
+    expect(validateContractTemplateBody("homologation", template.body.replace("{{payment_method}}", "")))
+      .toContainEqual(expect.stringContaining("payment_method"));
+    expect(() => renderContractTemplate("homologation", template.body, {}))
+      .toThrow("Não foi possível preparar o contrato");
+    const values = Object.fromEntries(template.variables.map((key) => [key, `example-${key}`]));
+    expect(renderContractTemplate("homologation", template.body, values)).not.toMatch(/\{\{\w+\}\}/);
   });
 });

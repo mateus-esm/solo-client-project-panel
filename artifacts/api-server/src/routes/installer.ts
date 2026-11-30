@@ -9,6 +9,8 @@ import {
   serviceWorkSessionsTable,
   serviceDailyReportsTable,
   serviceReturnsTable,
+  contractTemplatesTable,
+  projectsTable,
   type ServiceFile,
 } from "@workspace/db/schema";
 import { eq, and, desc, inArray, isNull, or, sql } from "drizzle-orm";
@@ -19,9 +21,11 @@ import { spDateString } from "../lib/execution";
 import { SERVICE_CHECKLISTS, serviceChecklistKey } from "../lib/service-checklists";
 import {
   buildServiceContract,
+  contractTemplateCodeForService,
   isValidCpf,
   signServiceContractSchema,
 } from "../lib/service-proposal";
+import { seedContractTemplates } from "../lib/contract-template-store";
 import {
   endExecutionSchema,
   endMessageCode,
@@ -314,6 +318,11 @@ router.get("/installer/services/:id", requireInstaller, async (req: InstallerReq
     const files = ["rascunho", "assinada"].includes(service.propostaStatus)
       ? await db.select().from(serviceFilesTable).where(eq(serviceFilesTable.serviceId, id))
       : [];
+    const [projectSummary] = service.projectId == null ? [] : await db
+      .select({ clientName: projectsTable.clientName })
+      .from(projectsTable)
+      .where(eq(projectsTable.id, service.projectId))
+      .limit(1);
     const members =
       (service.propostaStatus === "assinada" &&
         service.propostaEquipeContaId === req.installer!.id) ||
@@ -328,7 +337,7 @@ router.get("/installer/services/:id", requireInstaller, async (req: InstallerReq
     const materiais = ["rascunho", "assinada"].includes(service.propostaStatus)
       ? await toTeamChain(id)
       : null;
-    res.json({ ...toInstallerService(service), files, members, execution, materiais });
+    res.json({ ...toInstallerService(service), projectClientName: projectSummary?.clientName ?? null, files, members, execution, materiais });
   } catch (err) {
     req.log.error({ err }, "Failed to get installer service");
     res.status(500).json({ message: "Internal server error" });
@@ -590,6 +599,7 @@ router.post("/installer/services/:id/proposal/respond", requireInstaller, async 
       res.status(400).json({ message: "Requisição inválida" });
       return;
     }
+    await seedContractTemplates();
     const now = new Date();
     const updated = await db.transaction(async (tx) => {
       await tx.execute(sql`SELECT id FROM services WHERE id = ${id} FOR UPDATE`);
@@ -606,6 +616,35 @@ router.post("/installer/services/:id/proposal/respond", requireInstaller, async 
       if (!service) throw new Error("PROPOSAL_NOT_FOUND");
       if (service.propostaStatus !== "enviada") throw new Error("PROPOSAL_NOT_PENDING");
       const version = (service.contratoVersao ?? 0) + 1;
+      const templateCode = contractTemplateCodeForService(service.tipoServico);
+      const [template] = await tx
+        .select()
+        .from(contractTemplatesTable)
+        .where(eq(contractTemplatesTable.code, templateCode))
+        .limit(1);
+      if (!template) throw new Error("CONTRACT_TEMPLATE_NOT_FOUND");
+      const [project] = service.projectId == null ? [] : await tx
+        .select({ id: projectsTable.id, clientName: projectsTable.clientName })
+        .from(projectsTable)
+        .where(eq(projectsTable.id, service.projectId))
+        .limit(1);
+      const projectSummary = project
+        ? `${project.clientName} · Projeto #${project.id}`
+        : "Sem projeto vinculado";
+      let contractContent: string | null = null;
+      if (parsed.data.decision === "aceitar") {
+        try {
+          contractContent = buildServiceContract(
+            service,
+            version,
+            template,
+            template.version,
+            projectSummary,
+          );
+        } catch (error) {
+          throw new Error(`CONTRACT_TEMPLATE_INVALID:${error instanceof Error ? error.message : "Revise o modelo de contrato."}`);
+        }
+      }
       const [result] = await tx
         .update(servicesTable)
         .set(
@@ -616,7 +655,9 @@ router.post("/installer/services/:id/proposal/respond", requireInstaller, async 
                 propostaRespondidaPor: req.installer!.name,
                 contratoStatus: "enviado",
                 contratoVersao: version,
-                contratoConteudo: buildServiceContract(service, version),
+                contratoConteudo: contractContent,
+                contratoTemplateCode: template.code,
+                contratoTemplateVersao: template.version,
                 updatedAt: now,
               }
             : {
@@ -638,6 +679,14 @@ router.post("/installer/services/:id/proposal/respond", requireInstaller, async 
     }
     if (err instanceof Error && err.message === "PROPOSAL_NOT_PENDING") {
       res.status(409).json({ message: "Esta proposta não está aguardando resposta" });
+      return;
+    }
+    if (err instanceof Error && err.message === "CONTRACT_TEMPLATE_NOT_FOUND") {
+      res.status(409).json({ message: "O modelo deste contrato não está disponível. Revise a Biblioteca de Contratos." });
+      return;
+    }
+    if (err instanceof Error && err.message.startsWith("CONTRACT_TEMPLATE_INVALID:")) {
+      res.status(409).json({ message: err.message.slice("CONTRACT_TEMPLATE_INVALID:".length) });
       return;
     }
     req.log.error({ err }, "Failed to respond to service proposal");

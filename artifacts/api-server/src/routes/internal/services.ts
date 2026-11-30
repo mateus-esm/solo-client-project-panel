@@ -183,6 +183,8 @@ router.post("/services/:id/proposal/send", async (req, res) => {
           contratoTermos: parsed.data.contractTerms,
           contratoConteudo: null,
           contratoStatus: "pendente",
+          contratoTemplateCode: null,
+          contratoTemplateVersao: null,
           contratoAssinadoEm: null,
           contratoAssinadoPor: null,
           contratoAssinadoCpf: null,

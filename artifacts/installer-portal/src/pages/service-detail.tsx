@@ -160,6 +160,7 @@ function ProposalContractCard({ service }: { service: Service }) {
   const [fullName, setFullName] = useState('');
   const [cpf, setCpf] = useState('');
   const [confirmed, setConfirmed] = useState(false);
+  const [signError, setSignError] = useState('');
   const digitsCpf = cpf.replace(/\D/g, '').slice(0, 11);
   const status = service.propostaStatus;
   const hasProposal = Boolean(
@@ -227,14 +228,18 @@ function ProposalContractCard({ service }: { service: Service }) {
       { id: service.id, fullName: fullName.trim(), cpf: digitsCpf },
       {
         onSuccess: () => {
+          setSignError('');
           toast({ title: 'Contrato assinado', description: 'A assinatura foi registrada para este serviço.' });
           setConfirmed(false);
         },
-        onError: (error: Error) => toast({
-          title: 'Não foi possível assinar o contrato',
-          description: error.message,
-          variant: 'destructive',
-        }),
+        onError: (error: Error) => {
+          setSignError(error.message);
+          toast({
+            title: 'Não foi possível assinar o contrato',
+            description: error.message,
+            variant: 'destructive',
+          });
+        },
       },
     );
   };
@@ -332,7 +337,9 @@ function ProposalContractCard({ service }: { service: Service }) {
               <div>
                 <h3 id="contract-heading" className="font-display text-base font-semibold">Contrato personalizado</h3>
                 <p className="mt-1 text-sm text-muted-foreground">
-                  {service.contratoVersao != null ? `Versão ${service.contratoVersao}` : 'Texto salvo para esta proposta'}
+                  {service.contratoVersao != null
+                    ? `Contrato ${service.contratoVersao} · Modelo ${service.contratoTemplateVersao ?? 'anterior'}`
+                    : 'Texto salvo para esta proposta'}
                 </p>
               </div>
               {status === 'assinada' && (
@@ -388,7 +395,15 @@ function ProposalContractCard({ service }: { service: Service }) {
               <form className="space-y-4 rounded-xl border border-border/70 bg-muted/15 p-4" onSubmit={handleSign} data-testid="form-contract-sign">
                 <div>
                   <h4 className="font-semibold">Assinatura do responsável</h4>
-                  <p className="mt-1 text-sm text-muted-foreground">Confira o documento e informe os dados de quem representa a equipe.</p>
+                  <p className="mt-1 text-sm text-muted-foreground">Confira o resumo e o documento. Informe os dados de quem representa a equipe.</p>
+                  <div className="mt-3 grid gap-2 rounded-lg bg-background/70 p-3 text-xs sm:grid-cols-2" data-testid="content-signing-summary">
+                    <p><span className="text-muted-foreground">Serviço: </span>{service.name} · {service.tipoServico || 'Serviço'}</p>
+                    <p><span className="text-muted-foreground">Cliente/projeto: </span>{service.projectId ? `${service.projectClientName || 'Cliente'} · Projeto #${service.projectId}` : 'Não vinculado'}</p>
+                    <p><span className="text-muted-foreground">Equipe: </span>{service.propostaEquipe || '—'}</p>
+                    <p><span className="text-muted-foreground">Valor acordado: </span>{service.propostaValor != null ? formatMoney(service.propostaValor) : '—'}</p>
+                    <p><span className="text-muted-foreground">Forma de pagamento: </span>{service.propostaFormaPagamento || '—'}</p>
+                    <p className="sm:col-span-2"><span className="text-muted-foreground">Condições: </span>{service.propostaCondicoesPagamento || '—'}</p>
+                  </div>
                 </div>
                 <div className="grid gap-4 sm:grid-cols-2">
                   <div className="space-y-2">
@@ -431,6 +446,11 @@ function ProposalContractCard({ service }: { service: Service }) {
                     Confirmo que revisei o texto acima e autorizo o registro da assinatura em nome da equipe.
                   </Label>
                 </div>
+                {signError && (
+                  <p role="alert" data-testid="text-contract-sign-error" className="rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive">
+                    {signError}
+                  </p>
+                )}
                 <Button
                   type="submit"
                   data-testid="button-sign-contract"

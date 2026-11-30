@@ -95,6 +95,7 @@ export interface Service {
   materiais?: MaterialChain | null;
   id: number;
   projectId: number | null;
+  projectClientName?: string | null;
   name: string;
   tipoServico: string | null;
   status: string;
@@ -137,6 +138,8 @@ export interface Service {
   contratoTermos: string | null;
   contratoConteudo: string | null;
   contratoVersao: string | number | null;
+  contratoTemplateCode: string | null;
+  contratoTemplateVersao: number | null;
   contratoAssinadoEm: string | null;
   contratoAssinadoPor: string | null;
   contratoAssinadoCpf: string | null;

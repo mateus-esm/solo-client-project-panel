@@ -24,6 +24,9 @@ import {
   UserRound,
   FileCheck2,
   Upload,
+  ScrollText,
+  Eye,
+  Loader2,
 } from "lucide-react";
 import { InternalLayout } from "@/components/internal-layout";
 import { Button } from "@/components/ui/button";
@@ -112,6 +115,7 @@ export default function TemplatesPage() {
 
   const [busca, setBusca] = useState("");
   const [editando, setEditando] = useState<TemplateRow | "novo" | null>(null);
+  const [activeSection, setActiveSection] = useState<"notifications" | "contracts">("notifications");
 
   function invalidar() {
     queryClient.invalidateQueries({ queryKey });
@@ -177,6 +181,31 @@ export default function TemplatesPage() {
 
   return (
     <InternalLayout>
+      <div className="mb-6 flex flex-wrap gap-2 border-b border-white/10 pb-3" role="tablist" aria-label="Seções da Biblioteca">
+        <Button
+          type="button"
+          role="tab"
+          aria-selected={activeSection === "notifications"}
+          aria-controls="notification-templates-panel"
+          data-testid="tab-notification-templates"
+          variant={activeSection === "notifications" ? "default" : "outline"}
+          onClick={() => setActiveSection("notifications")}
+        >
+          <MessageSquareText className="mr-2 h-4 w-4" /> Notificações
+        </Button>
+        <Button
+          type="button"
+          role="tab"
+          aria-selected={activeSection === "contracts"}
+          aria-controls="contract-templates-panel"
+          data-testid="tab-contract-templates"
+          variant={activeSection === "contracts" ? "default" : "outline"}
+          onClick={() => setActiveSection("contracts")}
+        >
+          <ScrollText className="mr-2 h-4 w-4" /> Contratos
+        </Button>
+      </div>
+      {activeSection === "notifications" && <div role="tabpanel" id="notification-templates-panel" aria-labelledby="tab-notification-templates">
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-6">
         <div>
           <h1 className="text-2xl font-display text-foreground flex items-center gap-2">
@@ -331,7 +360,158 @@ export default function TemplatesPage() {
           setEditando(null);
         }}
       />
+      </div>}
+      {activeSection === "contracts" && <div role="tabpanel" id="contract-templates-panel" aria-labelledby="tab-contract-templates"><ContractTemplatesPanel /></div>}
     </InternalLayout>
+  );
+}
+
+interface ContractTemplateRecord {
+  id: number;
+  code: string;
+  name: string;
+  description: string;
+  body: string;
+  version: number;
+  variables: string[];
+  requiredTerms: string[];
+  updatedAt: string;
+}
+
+function ContractTemplatesPanel() {
+  const { toast } = useToast();
+  const queryClient = useQueryClient();
+  const queryKey = ["contract-templates-admin"];
+  const { data, isLoading, isError } = useQuery<{ templates: ContractTemplateRecord[] }>({
+    queryKey,
+    queryFn: () => api.get("/internal/contracts/templates"),
+  });
+  const [selectedCode, setSelectedCode] = useState("");
+  const [body, setBody] = useState("");
+  const [previewText, setPreviewText] = useState("");
+  const selected = data?.templates.find((item) => item.code === selectedCode) ?? data?.templates[0];
+
+  useEffect(() => {
+    if (!selected) return;
+    setSelectedCode(selected.code);
+    setBody(selected.body);
+    setPreviewText("");
+  }, [selected?.code, selected?.body, selected?.version]);
+
+  const save = useMutation({
+    mutationFn: () => api.put<ContractTemplateRecord>(`/internal/contracts/templates/${selectedCode}`, { body }),
+    onSuccess: (saved) => {
+      queryClient.setQueryData<{ templates: ContractTemplateRecord[] }>(queryKey, (current) => current
+        ? { templates: current.templates.map((template) => template.code === saved.code ? { ...template, ...saved } : template) }
+        : current);
+      queryClient.invalidateQueries({ queryKey });
+      toast({ title: "Modelo de contrato salvo", description: `Nova versão: ${saved.version}.` });
+    },
+    onError: (error: Error) => toast({ title: "Não foi possível salvar", description: error.message, variant: "destructive" }),
+  });
+  const preview = useMutation({
+    mutationFn: () => api.post<{ preview: string }>(`/internal/contracts/templates/${selectedCode}/preview`, { body }),
+    onSuccess: (result) => setPreviewText(result.preview),
+    onError: (error: Error) => {
+      setPreviewText("");
+      toast({ title: "Revise o modelo", description: error.message, variant: "destructive" });
+    },
+  });
+
+  return (
+    <section aria-labelledby="contract-library-title">
+      <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <h1 id="contract-library-title" className="flex items-center gap-2 text-2xl font-display text-foreground">
+            <ScrollText className="h-5 w-5 text-primary" /> Modelos de contratos
+          </h1>
+          <p className="mt-1 max-w-2xl text-sm text-muted-foreground">
+            Edite os textos usados em novos contratos. Cada contrato preparado guarda uma cópia imutável do texto e da versão do modelo.
+          </p>
+        </div>
+        {selected && (
+          <span className="rounded-full border border-white/10 px-3 py-1 text-xs text-muted-foreground">
+            Modelo versão {selected.version}
+          </span>
+        )}
+      </div>
+      <div className="mb-5 rounded-xl border border-amber-500/25 bg-amber-500/[0.06] p-3 text-sm leading-relaxed text-amber-200">
+        Os modelos são textos operacionais iniciais e precisam de revisão jurídica. Não há garantia de validade legal.
+      </div>
+
+      {isLoading ? (
+        <div className="flex min-h-48 items-center justify-center rounded-2xl border border-white/5 bg-card" role="status">
+          <Loader2 className="h-5 w-5 animate-spin text-primary" /> <span className="ml-2 text-sm text-muted-foreground">Carregando modelos…</span>
+        </div>
+      ) : isError ? (
+        <p role="alert" className="rounded-xl border border-destructive/30 bg-destructive/10 p-4 text-sm text-destructive">Não foi possível carregar os modelos. Atualize a página para tentar novamente.</p>
+      ) : selected ? (
+        <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1.15fr)_minmax(360px,0.85fr)]">
+          <div className="space-y-4 rounded-2xl border border-white/5 bg-card p-4 sm:p-6">
+            <div>
+              <Label htmlFor="contract-template-select" className="text-xs text-muted-foreground">Tipo de contrato</Label>
+              <Select value={selected.code} onValueChange={(code) => setSelectedCode(code)}>
+                <SelectTrigger id="contract-template-select" className="mt-1 h-10" data-testid="select-contract-template">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {data?.templates.map((template) => (
+                    <SelectItem key={template.code} value={template.code}>{template.name}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <p className="mt-1.5 text-xs text-muted-foreground">{selected.description}</p>
+            </div>
+            <div>
+              <Label htmlFor="contract-template-body">Texto do contrato</Label>
+              <Textarea
+                id="contract-template-body"
+                data-testid="textarea-contract-template"
+                value={body}
+                onChange={(event) => { setBody(event.target.value); setPreviewText(""); }}
+                rows={24}
+                className="mt-1 min-h-[420px] font-mono text-xs leading-relaxed"
+              />
+              <p className="mt-1 text-xs text-muted-foreground">As linhas de seção e variáveis obrigatórias precisam permanecer no modelo.</p>
+            </div>
+            <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+              <Button type="button" variant="outline" data-testid="button-preview-contract-template" disabled={preview.isPending} onClick={() => preview.mutate()}>
+                {preview.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Eye className="mr-2 h-4 w-4" />} Pré-visualizar com exemplos
+              </Button>
+              <Button type="button" data-testid="button-save-contract-template" disabled={save.isPending || body === selected.body} onClick={() => save.mutate()}>
+                {save.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Save className="mr-2 h-4 w-4" />} Salvar modelo
+              </Button>
+            </div>
+          </div>
+          <aside className="space-y-4">
+            <div className="rounded-2xl border border-white/5 bg-card p-4 sm:p-5">
+              <h2 className="text-sm font-semibold text-foreground">Variáveis disponíveis</h2>
+              <p className="mt-1 text-xs text-muted-foreground">Use os nomes entre chaves duplas no texto.</p>
+              <div className="mt-3 flex flex-wrap gap-2">
+                {selected.variables.map((key) => (
+                  <code key={key} className="rounded-md bg-background px-2 py-1 text-[11px] text-primary">{`{{${key}}}`}</code>
+                ))}
+              </div>
+            </div>
+            <div className="rounded-2xl border border-white/5 bg-card p-4 sm:p-5">
+              <h2 className="text-sm font-semibold text-foreground">Termos obrigatórios</h2>
+              <p className="mt-1 text-xs text-muted-foreground">O servidor impede salvar ou gerar contratos se estas seções forem removidas.</p>
+              <ul className="mt-3 space-y-1.5 text-xs text-muted-foreground">
+                {selected.requiredTerms.map((term) => <li key={term}>• {term}</li>)}
+              </ul>
+            </div>
+            <div className="rounded-2xl border border-primary/15 bg-card p-4 sm:p-5">
+              <h2 className="text-sm font-semibold text-foreground">Prévia preenchida</h2>
+              {previewText ? (
+                <pre data-testid="contract-template-preview" className="mt-3 max-h-[34rem] overflow-auto whitespace-pre-wrap break-words rounded-xl bg-[#fffdf8] p-4 font-sans text-xs leading-6 text-slate-800">{previewText}</pre>
+              ) : (
+                <p className="mt-2 text-xs text-muted-foreground">Selecione “Pré-visualizar com exemplos” para revisar a aparência do documento preenchido.</p>
+              )}
+            </div>
+          </aside>
+        </div>
+      ) : null}
+    </section>
   );
 }
 

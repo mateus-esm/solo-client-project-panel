@@ -45,6 +45,8 @@ export const servicesTable = pgTable("services", {
   contratoTermos: text("contrato_termos"),
   contratoConteudo: text("contrato_conteudo"),
   contratoVersao: integer("contrato_versao"),
+  contratoTemplateCode: text("contrato_template_code"),
+  contratoTemplateVersao: integer("contrato_template_versao"),
   contratoAssinadoEm: timestamp("contrato_assinado_em"),
   contratoAssinadoPor: text("contrato_assinado_por"),
   contratoAssinadoCpf: text("contrato_assinado_cpf"),

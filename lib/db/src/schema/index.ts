@@ -33,3 +33,4 @@ export * from "./whatsapp";
 export * from "./client-intake";
 export * from "./client-intake-invitations";
 export * from "./returns";
+export * from "./contracts";

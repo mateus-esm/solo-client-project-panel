@@ -55,7 +55,17 @@ function HomologacaoAssignment({ project, invalidateKey }: { project: InternalPr
   const [showAcceptanceMessage, setShowAcceptanceMessage] = useState(false);
   const contractKey = ["internal-homologacao-contract", project.id, project.homologacaoTechnicianId];
   const { data: contractData } = useQuery<{
-    contract: { id: number; status: string; content: string; signerName: string | null; signedAt: string | null } | null;
+    contract: {
+      id: number;
+      status: string;
+      content: string;
+      contractVersion: number;
+      templateCode: string | null;
+      templateVersion: number | null;
+      signerName: string | null;
+      signerCpf: string | null;
+      signedAt: string | null;
+    } | null;
   }>({
     queryKey: contractKey,
     queryFn: () => api.get(`/internal/projects/${project.id}/homologacao-contract`),
@@ -145,7 +155,10 @@ function HomologacaoAssignment({ project, invalidateKey }: { project: InternalPr
                 ? `Contrato assinado por ${contractData.contract.signerName} · ${new Date(contractData.contract.signedAt!).toLocaleString("pt-BR")}`
                 : "Contrato preparado — aguardando assinatura"}
             </summary>
-            <pre className="whitespace-pre-wrap mt-3 p-3 rounded-xl bg-background/50">{contractData.contract.content}</pre>
+              <p className="mt-1 text-[11px] text-muted-foreground">
+                Contrato {contractData.contract.contractVersion} · Modelo {contractData.contract.templateVersion ?? "anterior"}
+              </p>
+              <pre data-testid="admin-homologation-contract-snapshot" className="whitespace-pre-wrap mt-3 p-3 rounded-xl bg-background/50">{contractData.contract.content}</pre>
           </details>
         )}
         <Button

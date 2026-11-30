@@ -29,6 +29,8 @@ import {
 } from "@workspace/db/schema";
 import { eq, and, asc, desc, sql, inArray } from "drizzle-orm";
 import { z } from "zod/v4";
+import { getContractTemplate } from "../../lib/contract-template-store";
+import { renderContractTemplate } from "../../lib/service-proposal";
 import { logger } from "../../lib/logger";
 import { stepCompletionPercent } from "../../lib/jestor";
 import { summarizeClientPayments } from "../../lib/client-payment-summary";
@@ -636,6 +638,8 @@ router.post("/projects/:id/homologacao-contract", async (req, res) => {
       res.status(409).json({ message: "Preencha o valor e a forma de pagamento da homologação antes de enviar" });
       return;
     }
+    const agreedValue = project.homologacaoValor;
+    const paymentMethod = project.homologacaoFormaPagamento.trim();
     const [technician] = await db.select({ name: homologacaoTechniciansTable.name })
       .from(homologacaoTechniciansTable)
       .where(eq(homologacaoTechniciansTable.id, project.homologacaoTechnicianId));
@@ -644,6 +648,7 @@ router.post("/projects/:id/homologacao-contract", async (req, res) => {
       return;
     }
 
+    const template = await getContractTemplate("homologation");
     const [latest] = await db.select()
       .from(homologacaoProjectContractsTable)
       .where(and(
@@ -652,50 +657,45 @@ router.post("/projects/:id/homologacao-contract", async (req, res) => {
       ))
       .orderBy(desc(homologacaoProjectContractsTable.id))
       .limit(1);
-    if (latest) {
-      res.json(latest);
+    const projectSummary = `${project.clientName} · Projeto #${project.id}`;
+    const location = [project.city, project.state].filter(Boolean).join("/") || "Não informado";
+    const contractVersion = (latest?.contractVersion ?? 0) + 1;
+    const renderAtVersion = (version: number) => renderContractTemplate(template.code, template.body, {
+      contract_version: `${version} (modelo ${template.version})`,
+      project_summary: projectSummary,
+      technician_name: technician.name,
+      location,
+      agreed_value: agreedValue.toLocaleString("pt-BR", { style: "currency", currency: "BRL" }),
+      payment_method: paymentMethod,
+      pix_details: project.homologacaoPix?.trim() || "Não informado",
+      service_description: "O técnico aceita prestar os serviços de homologação deste projeto, acompanhar as etapas necessárias junto à concessionária e registrar as informações e atualizações do processo.",
+      portal_terms: "O técnico deve acessar o portal com sua própria conta, manter os dados do processo atualizados e utilizar os arquivos do projeto exclusivamente para executar este serviço.",
+      acceptance: "Ao assinar, o técnico declara que leu e aceita as condições deste termo para o projeto identificado acima.",
+    });
+    let content: string;
+    try {
+      content = renderAtVersion(latest?.contractVersion ?? contractVersion);
+      if (latest?.content === content && latest.templateVersion === template.version) {
+        res.json(latest);
+        return;
+      }
+      if (latest) content = renderAtVersion(contractVersion);
+    } catch (error) {
+      res.status(409).json({
+        message: error instanceof Error ? error.message : "Revise as variáveis e os termos obrigatórios do modelo de homologação.",
+      });
       return;
     }
-
-    const amount = project.homologacaoValor.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
-    const content = [
-      "SOLO ENERGIA",
-      "TERMO DE ACEITE — SERVIÇO DE HOMOLOGAÇÃO",
-      `Projeto: ${project.clientName} (#${project.id})`,
-      `Técnico responsável: ${technician.name}`,
-      "",
-      "1. SERVIÇO",
-      "O técnico aceita prestar os serviços técnicos de homologação deste projeto e acompanhar as etapas necessárias junto à concessionária, registrando no portal as informações e atualizações do processo.",
-      "",
-      "2. VALOR E PAGAMENTO",
-      `Valor acordado: ${amount}`,
-      `Forma de pagamento: ${project.homologacaoFormaPagamento.trim()}`,
-      ...(project.homologacaoPix ? [`Dados de recebimento cadastrados: ${project.homologacaoPix}`] : []),
-      "",
-      "3. USO DO PORTAL E DOS ARQUIVOS",
-      "O técnico deve acessar o portal com sua própria conta, manter os dados do processo atualizados e utilizar os arquivos do projeto exclusivamente para executar este serviço.",
-      "",
-      "4. ACEITE ELETRÔNICO",
-      "Ao assinar, o técnico declara que leu e aceita as condições deste termo para o projeto identificado acima.",
-      "",
-      "MINUTA OPERACIONAL: requer revisão jurídica antes de uso como instrumento definitivo.",
-    ].join("\n");
     const [created] = await db.insert(homologacaoProjectContractsTable).values({
       projectId: id,
       technicianId: project.homologacaoTechnicianId,
       status: "pending",
       content,
-    }).onConflictDoNothing().returning();
-    if (created) {
-      res.status(201).json(created);
-    } else {
-      const [existing] = await db.select().from(homologacaoProjectContractsTable)
-        .where(and(
-          eq(homologacaoProjectContractsTable.projectId, id),
-          eq(homologacaoProjectContractsTable.technicianId, project.homologacaoTechnicianId),
-        )).limit(1);
-      res.json(existing);
-    }
+      contractVersion,
+      templateCode: template.code,
+      templateVersion: template.version,
+    }).returning();
+    res.status(201).json(created);
   } catch (err) {
     req.log.error({ err }, "Failed to prepare homologacao contract");
     res.status(500).json({ message: "Não foi possível preparar o contrato" });

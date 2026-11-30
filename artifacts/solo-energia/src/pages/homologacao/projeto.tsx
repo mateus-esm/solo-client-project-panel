@@ -63,7 +63,11 @@ interface ProjectDetail {
     id: number;
     status: string;
     content: string;
+    contractVersion: number;
+    templateCode: string | null;
+    templateVersion: number | null;
     signerName: string | null;
+    signerCpf: string | null;
     signedAt: string | null;
   } | null;
   contractAccepted: boolean;
@@ -430,12 +434,12 @@ function DocumentsPanel({ documents, locked }: { documents: Document[]; locked: 
 }
 
 function HomologacaoContractPanel({
-  projectId,
+  project,
   contract,
   accepted,
   onSigned,
 }: {
-  projectId: number;
+  project: InternalProject;
   contract: ProjectDetail["contract"];
   accepted: boolean;
   onSigned: () => void;
@@ -444,51 +448,114 @@ function HomologacaoContractPanel({
   const [fullName, setFullName] = useState("");
   const [cpf, setCpf] = useState("");
   const [confirm, setConfirm] = useState(false);
+  const [signError, setSignError] = useState("");
   const sign = useMutation({
-    mutationFn: () => signProjectContract(projectId, { fullName, cpf, confirm: true, contractId: contract!.id }),
+    mutationFn: () => signProjectContract(project.id, { fullName, cpf, confirm: true, contractId: contract!.id }),
     onSuccess: () => {
+      setSignError("");
       trackEvent("homologacao_contract_signed");
       onSigned();
       toast({ title: "Contrato assinado", description: "Os arquivos do projeto foram liberados." });
     },
-    onError: (err: Error) => toast({ title: "Erro ao assinar", description: err.message, variant: "destructive" }),
+    onError: (err: Error) => {
+      setSignError(err.message);
+      toast({ title: "Erro ao assinar", description: err.message, variant: "destructive" });
+    },
   });
+  const cpfAudit = contract?.signerCpf
+    ? `***.***.***-${contract.signerCpf.replace(/\D/g, "").slice(-2)}`
+    : null;
 
   return (
-    <div className="bg-card border border-white/5 rounded-3xl p-6 mb-5">
-      <h2 className="text-sm font-medium text-foreground mb-2">Contrato do serviço de homologação</h2>
+    <section className="overflow-hidden bg-card border border-primary/20 rounded-3xl mb-5" aria-labelledby="homologation-contract-title">
+      <div className="border-b border-white/5 bg-primary/[0.04] px-5 py-5 sm:px-7">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-[0.16em] text-primary">Solo Energia · Documento para revisão</p>
+            <h2 id="homologation-contract-title" className="mt-2 text-lg font-display font-semibold text-foreground">Contrato do serviço de homologação</h2>
+            <p className="mt-1 text-sm text-muted-foreground">Confira os dados do projeto e leia o texto completo antes de assinar.</p>
+          </div>
+          <span aria-live="polite" className={`rounded-full border px-3 py-1 text-xs ${accepted ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-400" : contract ? "border-amber-500/30 bg-amber-500/10 text-amber-300" : "border-white/10 bg-background/50 text-muted-foreground"}`}>
+            {accepted ? "Assinado" : contract ? "Aguardando assinatura" : "Aguardando preparação"}
+          </span>
+        </div>
+      </div>
+      <div className="space-y-5 p-5 sm:p-7">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4" data-testid="homologation-contract-summary">
+          <div className="rounded-xl bg-background/60 p-3">
+            <p className="text-[11px] text-muted-foreground">Cliente / projeto</p>
+            <p className="mt-1 break-words text-sm font-medium text-foreground">{project.clientName} · #{project.id}</p>
+          </div>
+          <div className="rounded-xl bg-background/60 p-3">
+            <p className="text-[11px] text-muted-foreground">Local</p>
+            <p className="mt-1 break-words text-sm font-medium text-foreground">{[project.city, project.state].filter(Boolean).join("/") || "—"}</p>
+          </div>
+          <div className="rounded-xl bg-background/60 p-3">
+            <p className="text-[11px] text-muted-foreground">Valor acordado</p>
+            <p className="mt-1 text-sm font-semibold text-foreground">{formatBRL(project.homologacaoValor)}</p>
+          </div>
+          <div className="rounded-xl bg-background/60 p-3">
+            <p className="text-[11px] text-muted-foreground">Forma de pagamento</p>
+            <p className="mt-1 break-words text-sm font-medium text-foreground">{project.homologacaoFormaPagamento || "—"}</p>
+          </div>
+        </div>
       {accepted ? (
         <div>
-          <p className="text-sm text-emerald-400">Contrato assinado por {contract?.signerName ?? "você"}. Os arquivos estão liberados para download.</p>
-          <details className="mt-3 text-xs text-muted-foreground">
-            <summary className="cursor-pointer">Consultar contrato assinado</summary>
-            <pre className="whitespace-pre-wrap mt-3">{contract?.content}</pre>
+          <p className="text-sm font-medium text-emerald-400" data-testid="homologation-contract-signed">Contrato assinado por {contract?.signerName ?? "você"}. Os arquivos do projeto estão liberados.</p>
+          <details className="mt-4 rounded-xl border border-emerald-500/20 bg-emerald-500/[0.04] p-4">
+            <summary className="cursor-pointer text-sm font-medium text-foreground">Consultar o texto exato assinado</summary>
+            <article data-testid="homologation-signed-contract-content" aria-label="Texto exato do contrato assinado" className="mt-4 max-h-[32rem] overflow-y-auto whitespace-pre-wrap break-words rounded-lg bg-background px-4 py-4 text-sm leading-7 text-foreground">
+              {contract?.content}
+            </article>
+            <p className="mt-3 text-xs text-muted-foreground">
+              CPF {cpfAudit ?? "não informado"} · Assinado em {contract?.signedAt ? new Date(contract.signedAt).toLocaleString("pt-BR") : "data não informada"} · Versão {contract?.contractVersion ?? "—"} · Modelo {contract?.templateVersion ?? "—"}
+            </p>
           </details>
         </div>
       ) : !contract ? (
-        <p className="text-sm text-muted-foreground">O contrato ficará disponível aqui depois que a equipe administrativa preparar o aceite.</p>
+        <p className="rounded-xl border border-white/10 bg-background/50 p-4 text-sm text-muted-foreground">O contrato ficará disponível aqui depois que a equipe administrativa preparar o aceite.</p>
       ) : (
         <>
-          <pre className="whitespace-pre-wrap max-h-72 overflow-y-auto rounded-xl bg-background/60 p-4 text-xs leading-relaxed text-muted-foreground">{contract.content}</pre>
-          <div className="grid md:grid-cols-2 gap-3 mt-4">
-            <input value={fullName} onChange={(e) => setFullName(e.target.value)} placeholder="Nome completo" autoComplete="name" className="bg-background border border-white/10 rounded-xl px-3 py-2 text-sm" />
-            <input value={cpf} onChange={(e) => setCpf(e.target.value)} placeholder="CPF" inputMode="numeric" autoComplete="off" className="bg-background border border-white/10 rounded-xl px-3 py-2 text-sm" />
-          </div>
-          <label className="flex items-start gap-2 mt-4 text-xs text-muted-foreground">
-            <input type="checkbox" checked={confirm} onChange={(e) => setConfirm(e.target.checked)} className="mt-0.5" />
-            Li e aceito as condições deste contrato e autorizo o registro da minha assinatura eletrônica.
+          <article data-testid="homologation-pending-contract-content" aria-label="Texto do contrato para revisão" className="max-h-[32rem] overflow-y-auto whitespace-pre-wrap break-words rounded-2xl border border-white/10 bg-[#fffdf8] p-5 text-sm leading-7 text-slate-800 shadow-inner sm:p-7">
+            {contract.content}
+          </article>
+          <p className="text-xs text-muted-foreground">
+            Versão do contrato {contract.contractVersion} · Modelo {contract.templateVersion ?? "anterior"}
+          </p>
+          <p className="rounded-lg border border-amber-500/25 bg-amber-500/[0.06] p-3 text-xs leading-relaxed text-amber-200">
+            Este texto-base é uma minuta operacional e requer revisão jurídica. A assinatura registra seu aceite, mas não representa garantia de validade legal.
+          </p>
+          <form className="rounded-2xl border border-white/10 bg-background/40 p-4 sm:p-5" onSubmit={(event) => { event.preventDefault(); sign.mutate(); }} data-testid="homologation-contract-sign-form">
+            <h3 className="text-sm font-semibold text-foreground">Assinatura do responsável</h3>
+            <p className="mt-1 text-xs text-muted-foreground">Informe seu nome completo e CPF para registrar o aceite deste projeto.</p>
+            <div className="grid gap-3 mt-4 md:grid-cols-2">
+              <div>
+                <label htmlFor="homologation-contract-name" className="text-xs font-medium text-foreground">Nome completo</label>
+                <input id="homologation-contract-name" data-testid="input-homologation-signer-name" value={fullName} onChange={(e) => setFullName(e.target.value)} placeholder="Nome e sobrenome" autoComplete="name" required maxLength={160} className="mt-1 w-full bg-background border border-white/10 rounded-xl px-3 py-2.5 text-sm text-foreground" />
+              </div>
+              <div>
+                <label htmlFor="homologation-contract-cpf" className="text-xs font-medium text-foreground">CPF</label>
+                <input id="homologation-contract-cpf" data-testid="input-homologation-signer-cpf" value={cpf} onChange={(e) => setCpf(e.target.value)} placeholder="000.000.000-00" inputMode="numeric" autoComplete="off" required aria-describedby="homologation-cpf-help" className="mt-1 w-full bg-background border border-white/10 rounded-xl px-3 py-2.5 text-sm text-foreground" />
+                <p id="homologation-cpf-help" className="mt-1 text-[11px] text-muted-foreground">Digite os 11 números do CPF.</p>
+              </div>
+            </div>
+          <label className="flex items-start gap-3 mt-4 rounded-xl border border-white/10 p-3 text-sm leading-relaxed text-foreground">
+            <input type="checkbox" checked={confirm} onChange={(e) => setConfirm(e.target.checked)} className="mt-1 h-4 w-4 shrink-0 accent-primary" />
+            <span>Li o texto acima, aceito as condições deste contrato e autorizo o registro da minha assinatura eletrônica.</span>
           </label>
+          {signError && <p role="alert" data-testid="homologation-sign-error" className="mt-3 rounded-lg bg-destructive/10 p-3 text-sm text-destructive">{signError}</p>}
           <button
-            type="button"
+            type="submit"
             disabled={!confirm || !fullName.trim() || !cpf.trim() || sign.isPending}
-            onClick={() => sign.mutate()}
-            className="mt-4 rounded-xl bg-primary px-4 py-2.5 text-sm font-medium text-primary-foreground disabled:opacity-50"
+            className="mt-4 inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-primary px-5 py-3 text-sm font-semibold text-primary-foreground disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto"
           >
-            {sign.isPending ? "Registrando assinatura…" : "Assinar e liberar arquivos"}
+            {sign.isPending ? <><Loader2 className="h-4 w-4 animate-spin" /> Registrando assinatura…</> : "Assinar e liberar arquivos"}
           </button>
+          </form>
         </>
       )}
-    </div>
+      </div>
+    </section>
   );
 }
 
@@ -679,7 +746,7 @@ export default function HomologacaoProjetoPage() {
       )}
 
       <HomologacaoContractPanel
-        projectId={project.id}
+        project={project}
         contract={contract}
         accepted={contractAccepted}
         onSigned={invalidate}
