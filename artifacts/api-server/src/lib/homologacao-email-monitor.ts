@@ -21,6 +21,7 @@ import {
   type EnelStatus,
 } from "./homologacao-enel-email-parser";
 import { isWhatsAppConfigured, sendText } from "./whatsmiau";
+import { autoAdvanceHomologacao } from "./homologacao-workflow";
 
 const PAGE_SIZE = 100;
 const LEASE_MS = 4 * 60 * 1000;
@@ -256,6 +257,7 @@ async function processGmailMessage(
         reviewReason: "O processo já estava neste status; nenhuma mensagem foi enviada.",
       })
       .where(eq(homologacaoGmailEventsTable.id, created.id));
+    await autoAdvanceHomologacao(process.projectId);
     return "unchanged";
   }
 
@@ -281,6 +283,7 @@ async function processGmailMessage(
     requestNumber: parsed.requestNumber,
     status: parsed.status,
   });
+  await autoAdvanceHomologacao(process.projectId);
   return "updated";
 }
 
@@ -422,6 +425,7 @@ export async function resolveEnelEmailEvent(input: {
         reviewReason: "Revisado pelo administrador; o status já estava atualizado.",
       })
       .where(eq(homologacaoGmailEventsTable.id, input.eventId));
+    await autoAdvanceHomologacao(input.projectId);
     return { outcome: "unchanged", notification: "not_needed" };
   }
 
@@ -447,6 +451,7 @@ export async function resolveEnelEmailEvent(input: {
     requestNumber: input.requestNumber,
     status: input.status,
   });
+  await autoAdvanceHomologacao(input.projectId);
   return { outcome: "updated", notification };
 }
 

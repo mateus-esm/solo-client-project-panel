@@ -5,17 +5,21 @@ import {
   homologacaoTechniciansTable,
   homologacaoProjectContractsTable,
   homologacaoProcessosTable,
+  homologacaoStageHistoryTable,
   HOMOLOGACAO_KANBAN_STAGES,
+  HOMOLOGACAO_KANBAN_MAIN_STAGES,
+  buildDefaultHomologacaoDates,
+  normalizeHomologacaoStage,
+  HOMOLOGACAO_TECHNICIAN_PROJECT_PATCH_SCHEMA,
+  isHomologacaoProject,
+  homologacaoWorkflowDocumentKind,
+  isHomologacaoSignatureDocumentName,
+  isHomologacaoWorkflowDocumentName,
   projectsTable,
   documentsTable,
   clientIntakeSubmissionsTable,
   servicesTable,
   projectChecklistItemsTable,
-  notificationsTable,
-  clientStepFor,
-  clientStageLabel,
-  defaultSubStage,
-  type PipelineStage,
 } from "@workspace/db/schema";
 import { eq, and, asc, desc, inArray, sql } from "drizzle-orm";
 import { z } from "zod/v4";
@@ -29,16 +33,16 @@ import {
   HOMOLOGACAO_COOKIE,
   type AuthenticatedRequest,
 } from "../lib/homologacaoAuth";
-import { stepCompletionPercent } from "../lib/jestor";
 import { ensureClientIntakeDocuments } from "../lib/client-intake";
 import { missingHomologacaoDetails } from "../lib/homologacao-details";
 import { isValidCpf, signServiceContractSchema } from "../lib/service-proposal";
 import {
-  homologacaoAprovada,
-  comprasGateError,
-  STAGES_REQUIRING_HOMOLOGACAO,
-  HOMOLOGACAO_GATE_MESSAGE,
-} from "../lib/homologacao-gate";
+  autoAdvanceHomologacao,
+  getHomologacaoWorkflowView,
+  getHomologacaoWorkflowViews,
+  moveHomologacaoStage,
+  type HomologacaoStageActor,
+} from "../lib/homologacao-workflow";
 
 const router: IRouter = Router();
 
@@ -60,16 +64,6 @@ const uploadSingle: RequestHandler = (req, res, next) => {
  * Stages a homologação technician may transition a project to.
  * They cannot jump a project to an unrelated pipeline stage.
  */
-const ALLOWED_TECHNICIAN_STAGES = [
-  "projeto_homologacao",   // stay / re-open (homologação sub-etapas)
-  "pendencias",            // blocked — waiting on something
-  "pausado",               // on hold
-  "planejamento_execucao", // approved — hand off to pré-execução
-] as const;
-
-/** A project is in the homologação workflow when its sub-etapa is a homologação group. */
-const HOMOLOGACAO_SUB_PREFIX = "homologacao_";
-
 /**
  * A technician's portal is assignment-scoped, not stage-scoped. The admin
  * pipeline is the source of truth for the current project stage; filtering
@@ -79,10 +73,6 @@ const HOMOLOGACAO_SUB_PREFIX = "homologacao_";
  */
 const assignedProjectWhere = (technicianId: number) =>
   eq(projectsTable.homologacaoTechnicianId, technicianId);
-
-type AllowedStage = (typeof ALLOWED_TECHNICIAN_STAGES)[number];
-
-const allowedStageSchema = z.enum(ALLOWED_TECHNICIAN_STAGES);
 
 // ─── Auth ─────────────────────────────────────────────────────────────────────
 
@@ -193,11 +183,83 @@ const processoPatchSchema = z.object({
   kanbanStage: kanbanStageSchema.optional(),
   ucNumero: z.string().nullable().optional(),
   numeroSolicitacao: z.string().nullable().optional(),
+  dataEnvio: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
   linksEnel: z.string().nullable().optional(),
   emailAcompanhamento: z.string().nullable().optional(),
-  datasPrevistas: z.partialRecord(kanbanStageSchema, z.string()).optional(),
+  datasPrevistas: z.partialRecord(
+    z.enum(HOMOLOGACAO_KANBAN_MAIN_STAGES),
+    z.string().regex(/^\d{4}-\d{2}-\d{2}$/).or(z.literal("")),
+  ).optional(),
+  dataAprovacao: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+  vistoriaSolicitadaAt: z.string().datetime().nullable().optional(),
+  dataVistoria: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+  dataAtivacao: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+  montagemConcluidaAt: z.string().datetime().nullable().optional(),
+  pagamentoLiberadoAt: z.string().datetime().nullable().optional(),
   artPaga: z.boolean().optional(),
 });
+const technicianProcessPatchSchema = processoPatchSchema.omit({
+  montagemConcluidaAt: true,
+  pagamentoLiberadoAt: true,
+}).strict();
+
+async function ensureHomologacaoWorkflowDocumentSlots(projectId: number): Promise<void> {
+  const [[project], existing] = await Promise.all([
+    db.select({
+      stage: projectsTable.stage,
+      subStage: projectsTable.subStage,
+      homologacaoTechnicianId: projectsTable.homologacaoTechnicianId,
+    }).from(projectsTable).where(eq(projectsTable.id, projectId)).limit(1),
+    db.select({
+      name: documentsTable.name,
+      category: documentsTable.category,
+    }).from(documentsTable).where(eq(documentsTable.projectId, projectId)),
+  ]);
+  if (!project || !isHomologacaoProject(project)) return;
+  const existingKinds = new Set(
+    existing
+      .filter((document) => document.category !== "entrada")
+      .map((document) => homologacaoWorkflowDocumentKind(document.name))
+      .filter((kind): kind is NonNullable<typeof kind> => kind !== null),
+  );
+  const slots = [
+    {
+      kind: "projeto_eletrico",
+      name: "Projeto Elétrico",
+      description: "Anexe o arquivo do projeto elétrico.",
+      required: true,
+    },
+    {
+      kind: "fsa",
+      name: "FSA assinada",
+      description: "Anexe a versão assinada da FSA.",
+      required: true,
+    },
+    {
+      kind: "art",
+      name: "ART assinada",
+      description: "Anexe a versão assinada da ART.",
+      required: true,
+    },
+    {
+      kind: "rateio",
+      name: "Rateio assinado",
+      description: "Anexe a versão assinada do Rateio quando aplicável.",
+      required: false,
+    },
+  ] as const;
+  const missing = slots.filter((slot) => !existingKinds.has(slot.kind));
+  if (missing.length === 0) return;
+  await db.insert(documentsTable).values(missing.map(({ name, description, required }) => ({
+    projectId,
+    name,
+    description,
+    type: "pending_upload",
+    category: "intra_projeto",
+    displayCategory: "engenharia",
+    required,
+  })));
+}
 
 async function getOrCreateProcesso(projectId: number) {
   const [existing] = await db
@@ -205,36 +267,116 @@ async function getOrCreateProcesso(projectId: number) {
     .from(homologacaoProcessosTable)
     .where(eq(homologacaoProcessosTable.projectId, projectId))
     .limit(1);
-  if (existing) return existing;
+  if (existing) {
+    const mappedStage = normalizeHomologacaoStage(existing.kanbanStage);
+    const defaults = buildDefaultHomologacaoDates(existing.createdAt);
+    const dates = { ...defaults, ...(existing.datasPrevistas ?? {}) };
+    const update: Record<string, unknown> = {};
+    if (existing.kanbanStage !== mappedStage) update.kanbanStage = mappedStage;
+    if (JSON.stringify(dates) !== JSON.stringify(existing.datasPrevistas ?? {})) update.datasPrevistas = dates;
+    const [updated] = Object.keys(update).length
+      ? await db.update(homologacaoProcessosTable)
+        .set(update)
+        .where(eq(homologacaoProcessosTable.projectId, projectId))
+        .returning()
+      : [];
+    const [history] = await db.select({ id: homologacaoStageHistoryTable.id })
+      .from(homologacaoStageHistoryTable)
+      .where(eq(homologacaoStageHistoryTable.projectId, projectId))
+      .limit(1);
+    if (!history) {
+      await db.insert(homologacaoStageHistoryTable).values({
+        projectId,
+        fromStage: null,
+        toStage: mappedStage,
+        actorType: "system",
+        actorLabel: "Fase antiga mapeada",
+      });
+    }
+    await ensureHomologacaoWorkflowDocumentSlots(projectId);
+    return updated ?? existing;
+  }
+  const [project] = await db.select({
+    subStage: projectsTable.subStage,
+  }).from(projectsTable).where(eq(projectsTable.id, projectId)).limit(1);
+  const oldSubStage = project?.subStage ?? "";
+  const initialStage = oldSubStage.includes("envio_a_concessionaria")
+    ? "envio_concessionaria"
+    : oldSubStage.includes("acompanhamento")
+      ? "acompanhamento"
+      : oldSubStage.includes("aprovacao")
+        ? "aprovacao"
+        : oldSubStage.includes("validacao_de_homologacao")
+          ? "vistoria_ativacao"
+          : "projeto_eletrico";
   const [created] = await db
     .insert(homologacaoProcessosTable)
-    .values({ projectId })
+    .values({
+      projectId,
+      kanbanStage: initialStage,
+      datasPrevistas: buildDefaultHomologacaoDates(new Date()),
+    })
     .onConflictDoNothing({ target: homologacaoProcessosTable.projectId })
     .returning();
-  if (created) return created;
+  if (created) {
+    await db.insert(homologacaoStageHistoryTable).values({
+      projectId,
+      fromStage: null,
+      toStage: initialStage,
+      actorType: "system",
+      actorLabel: "Entrada na homologação",
+    });
+    await ensureHomologacaoWorkflowDocumentSlots(projectId);
+    return created;
+  }
   const [row] = await db
     .select()
     .from(homologacaoProcessosTable)
     .where(eq(homologacaoProcessosTable.projectId, projectId))
     .limit(1);
+  await ensureHomologacaoWorkflowDocumentSlots(projectId);
   return row;
 }
 
-async function patchProcesso(projectId: number, data: z.infer<typeof processoPatchSchema>) {
+async function patchProcesso(
+  projectId: number,
+  data: z.infer<typeof processoPatchSchema>,
+  actor: HomologacaoStageActor = { type: "system", label: "Sistema" },
+) {
   await getOrCreateProcesso(projectId);
   const patch: Record<string, unknown> = { updatedAt: new Date() };
-  if (data.kanbanStage !== undefined) patch.kanbanStage = data.kanbanStage;
   if (data.ucNumero !== undefined) patch.ucNumero = data.ucNumero;
   if (data.numeroSolicitacao !== undefined) patch.numeroSolicitacao = data.numeroSolicitacao;
+  if (data.dataEnvio !== undefined) patch.dataEnvio = data.dataEnvio;
   if (data.linksEnel !== undefined) patch.linksEnel = data.linksEnel;
   if (data.emailAcompanhamento !== undefined) patch.emailAcompanhamento = data.emailAcompanhamento;
   if (data.datasPrevistas !== undefined) patch.datasPrevistas = data.datasPrevistas;
+  if (data.dataAprovacao !== undefined) patch.dataAprovacao = data.dataAprovacao;
+  if (data.vistoriaSolicitadaAt !== undefined) {
+    patch.vistoriaSolicitadaAt = data.vistoriaSolicitadaAt ? new Date(data.vistoriaSolicitadaAt) : null;
+  }
+  if (data.dataVistoria !== undefined) patch.dataVistoria = data.dataVistoria;
+  if (data.dataAtivacao !== undefined) patch.dataAtivacao = data.dataAtivacao;
+  if (data.montagemConcluidaAt !== undefined) {
+    patch.montagemConcluidaAt = data.montagemConcluidaAt ? new Date(data.montagemConcluidaAt) : null;
+  }
+  if (data.pagamentoLiberadoAt !== undefined) {
+    patch.pagamentoLiberadoAt = data.pagamentoLiberadoAt ? new Date(data.pagamentoLiberadoAt) : null;
+  }
   if (data.artPaga !== undefined) patch.artPaga = data.artPaga;
-  const [updated] = await db
-    .update(homologacaoProcessosTable)
-    .set(patch)
-    .where(eq(homologacaoProcessosTable.projectId, projectId))
-    .returning();
+  if (Object.keys(patch).length > 1) {
+    await db.update(homologacaoProcessosTable)
+      .set(patch)
+      .where(eq(homologacaoProcessosTable.projectId, projectId));
+  }
+  if (data.kanbanStage !== undefined) {
+    await moveHomologacaoStage(projectId, data.kanbanStage, actor);
+  }
+  // Explicit manual moves must remain in place, including a move back to rework.
+  // The next data/document update will resume automatic progression.
+  if (data.kanbanStage === undefined) await autoAdvanceHomologacao(projectId);
+  const [updated] = await db.select().from(homologacaoProcessosTable)
+    .where(eq(homologacaoProcessosTable.projectId, projectId)).limit(1);
   return updated;
 }
 
@@ -398,18 +540,16 @@ router.get("/homologacao/kanban", requireHomologacao, async (req: AuthenticatedR
         .where(assignedProjectWhere(techId))
       .orderBy(asc(projectsTable.id));
     const ids = projects.map((p) => p.id);
-    const processos = ids.length
-      ? await db
-          .select()
-          .from(homologacaoProcessosTable)
-          .where(inArray(homologacaoProcessosTable.projectId, ids))
-      : [];
-    const procByProject = new Map(processos.map((p) => [p.projectId, p]));
+    await Promise.all(ids.map((id) => getOrCreateProcesso(id)));
+    const workflowByProject = await getHomologacaoWorkflowViews(ids);
     res.json(
       projects.map((p) => ({
         ...p,
-        kanbanStage: procByProject.get(p.id)?.kanbanStage ?? "projeto_eletrico",
-        artPaga: procByProject.get(p.id)?.artPaga ?? false,
+        kanbanStage: workflowByProject.get(p.id)?.kanbanStage ?? "projeto_eletrico",
+        previousKanbanStage: workflowByProject.get(p.id)?.previousKanbanStage ?? null,
+        datasPrevistas: workflowByProject.get(p.id)?.datasPrevistas ?? {},
+        stageChecklist: workflowByProject.get(p.id)?.stageChecklist ?? [],
+        artPaga: workflowByProject.get(p.id)?.artPaga ?? false,
       }))
     );
   } catch (err) {
@@ -432,7 +572,8 @@ router.get("/homologacao/projects/:id/processo", requireHomologacao, async (req:
       res.status(404).json({ message: "Projeto não encontrado" });
       return;
     }
-    const processo = await getOrCreateProcesso(id);
+    await getOrCreateProcesso(id);
+    const processo = await getHomologacaoWorkflowView(id);
     res.json({
       ...(processo ?? {}),
       missingDetails: missingHomologacaoDetails(
@@ -452,7 +593,7 @@ router.patch("/homologacao/projects/:id/processo", requireHomologacao, async (re
       res.status(400).json({ message: "ID inválido" });
       return;
     }
-    const parsed = processoPatchSchema.safeParse(req.body);
+    const parsed = technicianProcessPatchSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ message: "Dados inválidos", errors: parsed.error.issues });
       return;
@@ -462,7 +603,10 @@ router.patch("/homologacao/projects/:id/processo", requireHomologacao, async (re
       res.status(404).json({ message: "Projeto não encontrado" });
       return;
     }
-    let processo = await patchProcesso(id, parsed.data);
+    let processo = await patchProcesso(id, parsed.data, {
+      type: "technician",
+      label: req.technician!.name,
+    });
     if (processo && missingHomologacaoDetails(processo).length === 0) {
       const [updated] = await db
         .update(homologacaoProcessosTable)
@@ -482,8 +626,9 @@ router.patch("/homologacao/projects/:id/processo", requireHomologacao, async (re
         .returning();
       processo = updated ?? processo;
     }
+    const workflow = await getHomologacaoWorkflowView(id);
     res.json({
-      ...(processo ?? {}),
+      ...(workflow ?? processo ?? {}),
       missingDetails: missingHomologacaoDetails(
         processo ?? { ucNumero: null, numeroSolicitacao: null },
       ),
@@ -538,12 +683,107 @@ router.post(
         .set({ artNfUrl: fileUrl, artNfObjectPath: objectPath, updatedAt: new Date() })
         .where(eq(homologacaoProcessosTable.projectId, id))
         .returning();
-      res.json(updated);
+      await autoAdvanceHomologacao(id);
+      res.json((await getHomologacaoWorkflowView(id)) ?? updated);
     } catch (err) {
       req.log.error({ err }, "Failed to upload ART NF");
       res.status(500).json({ message: "Internal server error" });
     }
   }
+);
+
+router.post(
+  "/homologacao/projects/:id/documents/:documentId/upload",
+  requireHomologacao,
+  uploadSingle,
+  async (req: AuthenticatedRequest, res) => {
+    try {
+      const projectId = Number(req.params.id);
+      const documentId = Number(req.params.documentId);
+      if (!Number.isInteger(projectId) || !Number.isInteger(documentId)) {
+        res.status(400).json({ message: "ID inválido" });
+        return;
+      }
+      const project = await requireHomologacaoProject(projectId, req.technician!.id);
+      if (!project) {
+        res.status(404).json({ message: "Projeto não encontrado" });
+        return;
+      }
+      const [contract] = await db.select({ status: homologacaoProjectContractsTable.status })
+        .from(homologacaoProjectContractsTable)
+        .where(and(
+          eq(homologacaoProjectContractsTable.projectId, projectId),
+          eq(homologacaoProjectContractsTable.technicianId, req.technician!.id),
+        ))
+        .orderBy(desc(homologacaoProjectContractsTable.id))
+        .limit(1);
+      if (contract?.status !== "signed") {
+        res.status(403).json({ message: "Assine o contrato do serviço antes de enviar documentos." });
+        return;
+      }
+      const [document] = await db.select().from(documentsTable)
+        .where(and(
+          eq(documentsTable.id, documentId),
+          eq(documentsTable.projectId, projectId),
+        )).limit(1);
+      if (!document || document.category === "entrada" || !isHomologacaoWorkflowDocumentName(document.name)) {
+        res.status(403).json({ message: "Este documento não pode ser enviado pelo portal do técnico." });
+        return;
+      }
+      if (!req.file) {
+        res.status(400).json({ message: "Arquivo não enviado" });
+        return;
+      }
+      const { mimetype, buffer } = req.file;
+      if (!ALLOWED_CONTENT_TYPES.includes(mimetype)) {
+        res.status(400).json({ message: "Tipo de arquivo não permitido. Use PDF, JPG ou PNG." });
+        return;
+      }
+      const uploadURL = await objectStorage.getObjectEntityUploadURL();
+      const objectPath = objectStorage.normalizeObjectEntityPath(uploadURL);
+      const gcsRes = await fetch(uploadURL, {
+        method: "PUT",
+        body: buffer,
+        headers: { "Content-Type": mimetype },
+      });
+      if (!gcsRes.ok) {
+        req.log.error({ status: gcsRes.status }, "GCS upload failed (homologation workflow document)");
+        res.status(502).json({ message: "Falha ao enviar para o armazenamento" });
+        return;
+      }
+      const [updated] = await db.update(documentsTable)
+        .set({
+          fileUrl: `/api/storage${objectPath}`,
+          objectPath,
+          uploadedAt: new Date(),
+          type: "available_download",
+          ...(isHomologacaoSignatureDocumentName(document.name)
+            ? {
+                description: [
+                  ...(document.description ?? "")
+                    .split(" · ")
+                    .map((item) => item.trim())
+                    .filter((item) => item && item !== "Documento assinado enviado pelo técnico"),
+                  "Documento assinado enviado pelo técnico",
+                ].join(" · "),
+              }
+            : {}),
+        })
+        .where(eq(documentsTable.id, documentId))
+        .returning();
+      await autoAdvanceHomologacao(projectId);
+      res.json({
+        id: updated.id,
+        name: updated.name,
+        type: updated.type,
+        fileUrl: updated.fileUrl,
+        uploadedAt: updated.uploadedAt?.toISOString() ?? null,
+      });
+    } catch (err) {
+      req.log.error({ err }, "Failed to upload homologation workflow document");
+      res.status(500).json({ message: "Não foi possível enviar o documento." });
+    }
+  },
 );
 
 // ─── Projects ─────────────────────────────────────────────────────────────────
@@ -590,6 +830,7 @@ router.get("/homologacao/projects/:id", requireHomologacao, async (req, res) => 
       return;
     }
 
+    await getOrCreateProcesso(id);
     await ensureClientIntakeDocuments(id);
     const technicianId = (req as AuthenticatedRequest).technician!.id;
     const [contract] = await db.select()
@@ -744,11 +985,7 @@ router.post("/homologacao/projects/:id/contract/sign", requireHomologacao, async
   }
 });
 
-const updateSchema = z.object({
-  stage: allowedStageSchema.optional(),
-  notes: z.string().optional(),
-  estimatedActivation: z.string().optional(),
-});
+const updateSchema = HOMOLOGACAO_TECHNICIAN_PROJECT_PATCH_SCHEMA;
 
 router.patch("/homologacao/projects/:id", requireHomologacao, async (req: AuthenticatedRequest, res) => {
   try {
@@ -776,57 +1013,11 @@ router.patch("/homologacao/projects/:id", requireHomologacao, async (req: Authen
     if (parsed.data.estimatedActivation !== undefined)
       patch.estimatedActivation = parsed.data.estimatedActivation;
 
-    const stageChanged =
-      parsed.data.stage !== undefined && parsed.data.stage !== current.stage;
-
-    let newSubStage: string | null = current.subStage;
-    if (stageChanged) {
-      const newStage = parsed.data.stage as AllowedStage;
-      // Handoff para pré-execução (pós-homologação) exige aprovação registrada no
-      // checklist e a trilha de suprimentos resolvida — mesmos gates da equipe interna.
-      if ((STAGES_REQUIRING_HOMOLOGACAO as readonly string[]).includes(newStage)) {
-        if (!(await homologacaoAprovada(id))) {
-          res.status(409).json({ message: HOMOLOGACAO_GATE_MESSAGE });
-          return;
-        }
-        const gateError = await comprasGateError(id);
-        if (gateError) {
-          res.status(409).json({ message: gateError });
-          return;
-        }
-      }
-      patch.stage = newStage;
-      // Re-opening into projeto_homologacao must land on a homologação sub-etapa;
-      // pendências/pausado keep the sub-etapa as a memory of where the project was.
-      if (newStage === "projeto_homologacao") {
-        newSubStage = (current.subStage ?? "").startsWith(HOMOLOGACAO_SUB_PREFIX)
-          ? current.subStage
-          : "homologacao_envio_a_concessionaria";
-      } else if (newStage === "planejamento_execucao") {
-        newSubStage = defaultSubStage(newStage);
-      }
-      patch.subStage = newSubStage;
-      const step = clientStepFor(newStage as PipelineStage, newSubStage);
-      if (step !== null && step !== undefined) {
-        patch.statusStep = step;
-        patch.completionPercent = stepCompletionPercent(step);
-      }
-    }
-
     const [updated] = await db
       .update(projectsTable)
       .set(patch)
       .where(eq(projectsTable.id, id))
       .returning();
-
-    if (stageChanged) {
-      const label = clientStageLabel(parsed.data.stage as PipelineStage, newSubStage);
-      await db.insert(notificationsTable).values({
-        projectId: id,
-        title: "Atualização do projeto",
-        message: `Seu projeto avançou para a etapa: ${label}`,
-      });
-    }
 
     res.json(toSafeProject(updated));
   } catch (err) {
@@ -835,64 +1026,9 @@ router.patch("/homologacao/projects/:id", requireHomologacao, async (req: Authen
   }
 });
 
-// ─── Checklist ────────────────────────────────────────────────────────────────
-
-const checklistUpdateSchema = z.object({
-  done: z.boolean().optional(),
-});
-
 router.patch("/homologacao/checklist/:itemId", requireHomologacao, async (req: AuthenticatedRequest, res) => {
-  try {
-    const itemId = parseInt(req.params.itemId as string, 10);
-    if (isNaN(itemId)) {
-      res.status(400).json({ message: "ID inválido" });
-      return;
-    }
-
-    const parsed = checklistUpdateSchema.safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({ message: "Dados inválidos", errors: parsed.error.issues });
-      return;
-    }
-
-    // Fetch the checklist item first to verify it belongs to a homologacao-scope project.
-    const [existingItem] = await db
-      .select()
-      .from(projectChecklistItemsTable)
-      .where(eq(projectChecklistItemsTable.id, itemId));
-
-    if (!existingItem) {
-      res.status(404).json({ message: "Item não encontrado" });
-      return;
-    }
-
-    // Verify the owning project is in homologação scope.
-    const owningProject = await requireHomologacaoProject(existingItem.projectId, req.technician!.id);
-    if (!owningProject) {
-      res.status(404).json({ message: "Item não encontrado" });
-      return;
-    }
-
-    // Attribution always comes from the authenticated technician identity,
-    // never from a client-supplied value.
-    const patch: Record<string, unknown> = {};
-    if (parsed.data.done !== undefined) {
-      patch.done = parsed.data.done;
-      patch.doneBy = parsed.data.done ? req.technician!.name : null;
-      patch.doneAt = parsed.data.done ? new Date() : null;
-    }
-
-    const [item] = await db
-      .update(projectChecklistItemsTable)
-      .set(patch)
-      .where(eq(projectChecklistItemsTable.id, itemId))
-      .returning();
-
-    res.json(item);
-  } catch (err) {
-    req.log.error({ err }, "Failed to update checklist item");
-    res.status(500).json({ message: "Internal server error" });
-  }
+  void req;
+  res.status(403).json({ message: "O checklist da homologação é calculado automaticamente; não pode ser marcado manualmente." });
 });
 
 export default router;

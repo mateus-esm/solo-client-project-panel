@@ -8,27 +8,17 @@ import {
   Calendar,
   FileText,
   Wallet,
-  CheckSquare,
-  Square,
-  ChevronDown,
-  ChevronUp,
   Loader2,
   NotebookPen,
   Download,
+  CheckSquare,
 } from "lucide-react";
 import { HomologacaoLayout } from "@/components/homologacao-layout";
 import { ProcessoFicha } from "@/components/processo-ficha";
 import { useToast } from "@/hooks/use-toast";
 import { trackEvent } from "@/lib/analytics";
-import { STAGES, STAGE_LABELS, CHECKLIST_TEMPLATE, formatBRL, type ChecklistItem, type InternalProject } from "@/lib/internal-api";
-
-// Map checklistSlug → human title for homologação groups (now sub-etapas of the
-// merged "projeto_homologacao" macro stage).
-const HOMO_GROUP_TITLE: Record<string, string> = Object.fromEntries(
-  CHECKLIST_TEMPLATE.projeto_homologacao
-    .filter((g) => g.slug.startsWith("homologacao_"))
-    .map((g) => [g.slug, g.title])
-);
+import { formatBRL, type InternalProject } from "@/lib/internal-api";
+import { isHomologacaoWorkflowDocumentName } from "@workspace/db/homologacao-workflow";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -55,7 +45,7 @@ interface Service {
 
 interface ProjectDetail {
   project: InternalProject;
-  checklist: ChecklistItem[];
+  checklist: Array<{ id: number }>;
   documents: Document[];
   services: Service[];
   clientIntake: { status: string; data: Record<string, string | undefined> } | null;
@@ -98,17 +88,6 @@ async function patchProject(id: number, body: Record<string, unknown>) {
   return res.json();
 }
 
-async function patchChecklistItem(itemId: number, done: boolean, doneBy?: string) {
-  const res = await fetch(`/api/homologacao/checklist/${itemId}`, {
-    method: "PATCH",
-    credentials: "include",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ done, doneBy }),
-  });
-  if (!res.ok) throw new Error("Erro ao atualizar item");
-  return res.json();
-}
-
 async function signProjectContract(projectId: number, body: { fullName: string; cpf: string; confirm: true; contractId: number }) {
   const res = await fetch(`/api/homologacao/projects/${projectId}/contract/sign`, {
     method: "POST",
@@ -122,50 +101,6 @@ async function signProjectContract(projectId: number, body: { fullName: string; 
 }
 
 // ─── Sub-components ───────────────────────────────────────────────────────────
-
-/** Stages a technician may move a project to — mirrors server-side ALLOWED_TECHNICIAN_STAGES */
-const HOMOLOGACAO_STAGES = STAGES.filter((s) =>
-  ["projeto_homologacao", "pendencias", "pausado", "planejamento_execucao"].includes(s)
-);
-
-function StageSelect({
-  projectId,
-  currentStage,
-  onUpdated,
-}: {
-  projectId: number;
-  currentStage: string;
-  onUpdated: () => void;
-}) {
-  const { toast } = useToast();
-  const mutation = useMutation({
-    mutationFn: (stage: string) => patchProject(projectId, { stage }),
-    onSuccess: () => {
-      onUpdated();
-      toast({ title: "Etapa atualizada", description: "O cliente foi notificado." });
-    },
-    onError: (err: Error) =>
-      toast({ title: "Erro", description: err.message, variant: "destructive" }),
-  });
-
-  return (
-    <div className="w-full md:w-64">
-      <label className="block text-xs text-muted-foreground mb-1">Etapa do pipeline</label>
-      <select
-        value={currentStage}
-        onChange={(e) => mutation.mutate(e.target.value)}
-        disabled={mutation.isPending}
-        className="w-full bg-background border border-white/10 rounded-xl px-3 py-2 text-sm text-foreground focus:outline-none focus:border-primary/50 disabled:opacity-50"
-      >
-        {HOMOLOGACAO_STAGES.map((s) => (
-          <option key={s} value={s}>
-            {STAGE_LABELS[s]}
-          </option>
-        ))}
-      </select>
-    </div>
-  );
-}
 
 function NotesEditor({
   projectId,
@@ -247,90 +182,6 @@ function NotesEditor({
   );
 }
 
-function ChecklistPanel({
-  items,
-  onItemToggle,
-}: {
-  items: ChecklistItem[];
-  onItemToggle: (id: number, done: boolean) => void;
-}) {
-  const [expanded, setExpanded] = useState(true);
-
-  // Group by checklistSlug
-  const groups: Record<string, { title: string; items: ChecklistItem[] }> = {};
-  for (const item of items) {
-    const key = item.checklistSlug ?? "outros";
-    if (!groups[key]) groups[key] = { title: HOMO_GROUP_TITLE[key] ?? key, items: [] };
-    groups[key].items.push(item);
-  }
-
-  const total = items.length;
-  const done = items.filter((i) => i.done).length;
-
-  return (
-    <div className="bg-card border border-white/5 rounded-3xl p-6">
-      <button
-        className="flex items-center justify-between w-full"
-        onClick={() => setExpanded((v) => !v)}
-      >
-        <h2 className="text-sm font-medium text-foreground flex items-center gap-2">
-          <CheckSquare className="w-4 h-4 text-primary" />
-          Checklist de Homologação
-          <span className="text-xs font-normal text-muted-foreground">
-            {done}/{total}
-          </span>
-        </h2>
-        {expanded ? (
-          <ChevronUp className="w-4 h-4 text-muted-foreground" />
-        ) : (
-          <ChevronDown className="w-4 h-4 text-muted-foreground" />
-        )}
-      </button>
-
-      {expanded && (
-        <div className="mt-4 space-y-5">
-          {Object.entries(groups).map(([key, group]) => (
-            <div key={key}>
-              <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide mb-2">
-                {group.title}
-              </p>
-              <div className="space-y-1">
-                {group.items.map((item) => (
-                  <button
-                    key={item.id}
-                    onClick={() => onItemToggle(item.id, !item.done)}
-                    className="flex items-start gap-3 w-full text-left px-3 py-2 rounded-xl hover:bg-background/50 transition-colors group"
-                  >
-                    {item.done ? (
-                      <CheckSquare className="w-4 h-4 text-primary mt-0.5 shrink-0" />
-                    ) : (
-                      <Square className="w-4 h-4 text-muted-foreground mt-0.5 shrink-0" />
-                    )}
-                    <div className="min-w-0">
-                      <p
-                        className={`text-sm ${
-                          item.done
-                            ? "line-through text-muted-foreground"
-                            : "text-foreground"
-                        }`}
-                      >
-                        {item.label}
-                      </p>
-                      {item.done && item.doneBy && (
-                        <p className="text-xs text-muted-foreground">por {item.doneBy}</p>
-                      )}
-                    </div>
-                  </button>
-                ))}
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
 function ClientIntakePanel({ intake }: { intake: ProjectDetail["clientIntake"] }) {
   const d = intake?.data ?? {};
   const rows = [
@@ -368,11 +219,52 @@ function ClientIntakePanel({ intake }: { intake: ProjectDetail["clientIntake"] }
   );
 }
 
-function DocumentsPanel({ documents, locked }: { documents: Document[]; locked: boolean }) {
+function DocumentsPanel({
+  projectId,
+  documents,
+  locked,
+  onUploaded,
+}: {
+  projectId: number;
+  documents: Document[];
+  locked: boolean;
+  onUploaded: () => void;
+}) {
+  const { toast } = useToast();
+  const queryClient = useQueryClient();
+  const [uploadingId, setUploadingId] = useState<number | null>(null);
   const required = documents.filter((d) => d.required);
   const optional = documents.filter((d) => !d.required);
 
+  async function uploadDocument(document: Document, file: File) {
+    setUploadingId(document.id);
+    try {
+      const form = new FormData();
+      form.append("file", file);
+      const response = await fetch(
+        `/api/homologacao/projects/${projectId}/documents/${document.id}/upload`,
+        { method: "POST", credentials: "include", body: form },
+      );
+      if (!response.ok) {
+        const error = await response.json().catch(() => ({}));
+        throw new Error(error.message ?? "Não foi possível enviar o documento.");
+      }
+      onUploaded();
+      queryClient.invalidateQueries({ queryKey: ["homologacao-kanban"] });
+      toast({ title: "Documento enviado", description: "O checklist da fase será atualizado automaticamente." });
+    } catch (error) {
+      toast({
+        title: "Falha no envio",
+        description: error instanceof Error ? error.message : "Não foi possível enviar o documento.",
+        variant: "destructive",
+      });
+    } finally {
+      setUploadingId(null);
+    }
+  }
+
   function DocRow({ doc }: { doc: Document }) {
+    const canUpload = !locked && doc.category !== "entrada" && isHomologacaoWorkflowDocumentName(doc.name);
     return (
       <div className="flex items-center justify-between gap-3 bg-background/50 rounded-xl px-4 py-3">
         <div className="min-w-0">
@@ -391,6 +283,23 @@ function DocumentsPanel({ documents, locked }: { documents: Document[]; locked: 
           ) : (
             <span className="text-xs text-muted-foreground">Pendente</span>
           )}
+          {canUpload && (
+            <label className="inline-flex min-h-9 cursor-pointer items-center rounded-lg border border-primary/25 px-2.5 text-xs font-medium text-primary hover:bg-primary/10">
+              {uploadingId === doc.id ? "Enviando…" : doc.fileUrl ? "Substituir" : "Enviar arquivo"}
+              <input
+                type="file"
+                accept=".pdf,.jpg,.jpeg,.png"
+                className="sr-only"
+                disabled={uploadingId === doc.id}
+                onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  if (file) void uploadDocument(doc, file);
+                  event.target.value = "";
+                }}
+                aria-label={`${doc.fileUrl ? "Substituir" : "Enviar"} ${doc.name}`}
+              />
+            </label>
+          )}
         </div>
       </div>
     );
@@ -407,6 +316,9 @@ function DocumentsPanel({ documents, locked }: { documents: Document[]; locked: 
         <p className="text-sm text-muted-foreground">Nenhum documento cadastrado.</p>
       ) : (
         <div className="space-y-2">
+          <p className="text-xs text-muted-foreground">
+            Anexe o projeto elétrico e as versões assinadas de FSA, ART e Rateio. O checklist é atualizado automaticamente.
+          </p>
           {required.length > 0 && (
             <>
               <p className="text-xs text-muted-foreground uppercase tracking-wide mb-1">
@@ -637,14 +549,6 @@ export default function HomologacaoProjetoPage() {
     enabled: Number.isFinite(projectId),
   });
 
-  const checklistMutation = useMutation({
-    mutationFn: ({ id, done }: { id: number; done: boolean }) =>
-      patchChecklistItem(id, done),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey }),
-    onError: (err: Error) =>
-      toast({ title: "Erro", description: err.message, variant: "destructive" }),
-  });
-
   function invalidate() {
     queryClient.invalidateQueries({ queryKey });
     queryClient.invalidateQueries({ queryKey: ["homologacao-projects"] });
@@ -661,9 +565,7 @@ export default function HomologacaoProjetoPage() {
     );
   }
 
-  const { project, checklist, documents, services, clientIntake, contract, contractAccepted } = data;
-  // Homologação items now live under the merged macro stage — filter by group slug.
-  const homoChecklist = checklist.filter((i) => i.checklistSlug.startsWith("homologacao_"));
+  const { project, documents, services, clientIntake, contract, contractAccepted } = data;
   const deadline =
     project.estimatedActivation ??
     (project as any).dataConclusaoPrevista ??
@@ -671,49 +573,45 @@ export default function HomologacaoProjetoPage() {
 
   return (
     <HomologacaoLayout>
-      <Link href="/homologacao/projetos" className="inline-flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground mb-4">
-          <ArrowLeft className="w-4 h-4" /> Voltar à lista
-              </Link>
+      <Link href="/homologacao/projetos" className="inline-flex min-h-10 items-center gap-2 text-sm text-muted-foreground hover:text-foreground mb-4">
+        <ArrowLeft className="w-4 h-4" /> Voltar à lista
+      </Link>
 
       {/* Header card */}
-      <div className="bg-card border border-white/5 rounded-3xl p-6 md:p-8 mb-5">
+      <div className="bg-card border border-white/10 rounded-3xl p-5 sm:p-6 md:p-8 mb-5">
         <div className="flex flex-col md:flex-row md:items-start md:justify-between gap-4 mb-6">
-          <div>
-            <h1 className="text-2xl font-display text-foreground mb-1">
+          <div className="min-w-0">
+            <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground mb-1">Projeto de homologação · #{project.id}</p>
+            <h1 className="text-2xl sm:text-3xl font-display text-foreground mb-1 break-words">
               {project.clientName}
             </h1>
-            <p className="text-sm text-muted-foreground">{project.clientEmail}</p>
+            <p className="text-sm text-muted-foreground break-all">{project.clientEmail}</p>
           </div>
-          <StageSelect
-            projectId={project.id}
-            currentStage={project.stage}
-            onUpdated={invalidate}
-          />
         </div>
 
         {/* Stats row */}
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-          <div className="bg-background/50 rounded-2xl p-4">
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5 sm:gap-3">
+          <div className="min-w-0 bg-background/50 rounded-2xl p-3.5 sm:p-4">
             <Zap className="w-4 h-4 text-primary mb-2" />
             <p className="text-xs text-muted-foreground">Potência</p>
-            <p className="text-foreground font-medium">{project.systemPower} kWp</p>
+            <p className="text-foreground font-semibold tabular-nums">{project.systemPower} kWp</p>
           </div>
-          <div className="bg-background/50 rounded-2xl p-4">
+          <div className="min-w-0 bg-background/50 rounded-2xl p-3.5 sm:p-4">
             <MapPin className="w-4 h-4 text-primary mb-2" />
             <p className="text-xs text-muted-foreground">Local</p>
-            <p className="text-foreground font-medium">
+            <p className="text-foreground font-semibold break-words">
               {project.city}/{project.state}
             </p>
           </div>
-          <div className="bg-background/50 rounded-2xl p-4">
+          <div className="min-w-0 bg-background/50 rounded-2xl p-3.5 sm:p-4">
             <Calendar className="w-4 h-4 text-primary mb-2" />
             <p className="text-xs text-muted-foreground">Prazo</p>
-            <p className="text-foreground font-medium">{deadline ?? "—"}</p>
+            <p className="text-foreground font-semibold">{deadline ? new Date(`${deadline.slice(0, 10)}T00:00:00`).toLocaleDateString("pt-BR") : "—"}</p>
           </div>
-          <div className="bg-background/50 rounded-2xl p-4">
+          <div className="min-w-0 bg-background/50 rounded-2xl p-3.5 sm:p-4">
             <CheckSquare className="w-4 h-4 text-primary mb-2" />
             <p className="text-xs text-muted-foreground">Progresso</p>
-            <p className="text-foreground font-medium">{project.completionPercent}%</p>
+            <p className="text-foreground font-semibold tabular-nums">{project.completionPercent}%</p>
           </div>
         </div>
       </div>
@@ -770,21 +668,18 @@ export default function HomologacaoProjetoPage() {
         />
       </div>
 
-      {/* Checklist */}
-      <div className="mb-5">
-        <ChecklistPanel
-          items={homoChecklist}
-          onItemToggle={(id, done) => checklistMutation.mutate({ id, done })}
-        />
-      </div>
-
       <div className="mb-5">
         <ClientIntakePanel intake={clientIntake} />
       </div>
 
       {/* Documents */}
       <div className="mb-5">
-        <DocumentsPanel documents={documents} locked={!contractAccepted} />
+        <DocumentsPanel
+          projectId={project.id}
+          documents={documents}
+          locked={!contractAccepted}
+          onUploaded={invalidate}
+        />
       </div>
 
       {/* Payments */}

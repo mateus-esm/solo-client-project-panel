@@ -5,6 +5,8 @@ import { useToast } from "@/hooks/use-toast";
 import { trackEvent, trackHomologacaoStageChanged } from "@/lib/analytics";
 import {
   KANBAN_STAGES,
+  KANBAN_MAIN_STAGES,
+  KANBAN_SIDE_STAGES,
   KANBAN_LABELS,
   homologacaoGet,
   homologacaoPatch,
@@ -97,14 +99,16 @@ export function ProcessoFicha({
         !isAdminView
         && (previous?.missingDetails?.length ?? 0) > 0
         && data.missingDetails?.length === 0;
-      if (!isAdminView && variables.kanbanStage !== undefined) {
-        trackHomologacaoStageChanged(previous?.kanbanStage, data.kanbanStage);
-      }
       queryClient.setQueryData(queryKey, data);
       setDraft(null);
+      if (variables.kanbanStage !== undefined) {
+        trackHomologacaoStageChanged(previous?.kanbanStage, data.kanbanStage);
+      }
       if (technicianCompletedRequiredDetails) {
         trackEvent("homologacao_required_details_completed");
       }
+      queryClient.invalidateQueries({ queryKey: ["homologacao-kanban"] });
+      queryClient.invalidateQueries({ queryKey: ["internal-projects"] });
       toast({ title: "Ficha atualizada" });
     },
     onError: (err: Error) =>
@@ -154,6 +158,19 @@ export function ProcessoFicha({
     patch.mutate({ [field]: value === "" ? null : value });
   }
 
+  function saveExpectedDate(stage: (typeof KANBAN_MAIN_STAGES)[number], date: string) {
+    const dates = { ...(merged.datasPrevistas ?? {}), [stage]: date };
+    patch.mutate({ datasPrevistas: dates });
+  }
+
+  function moveToStage(stage: KanbanStage) {
+    patch.mutate({ kanbanStage: stage });
+  }
+
+  function recordInspectionRequest() {
+    patch.mutate({ vistoriaSolicitadaAt: new Date().toISOString() });
+  }
+
   async function uploadNf(file: File) {
     if (!uploadPath) return;
     setUploading(true);
@@ -194,8 +211,8 @@ export function ProcessoFicha({
   }
 
   const inputCls =
-    "w-full bg-background border border-white/10 rounded-xl px-3 py-2 text-sm text-foreground focus:outline-none focus:border-primary/50";
-  const labelCls = "block text-xs text-muted-foreground mb-1";
+    "w-full min-h-10 bg-background border border-white/15 rounded-xl px-3 py-2 text-sm text-foreground focus:outline-none focus:border-primary/60 focus:ring-1 focus:ring-primary/30";
+  const labelCls = "block text-xs font-medium text-muted-foreground mb-1.5";
 
   const links = (merged.linksEnel ?? "")
     .split(/\s+/)
@@ -436,22 +453,194 @@ export function ProcessoFicha({
         </div>
       )}
 
-      <div className="grid md:grid-cols-2 gap-4">
-        <div>
-          <label className={labelCls}>Etapa interna (kanban)</label>
-          <select
-            value={merged.kanbanStage}
-            onChange={(e) => patch.mutate({ kanbanStage: e.target.value as KanbanStage })}
-            disabled={patch.isPending}
-            className={inputCls}
-          >
-            {KANBAN_STAGES.map((s) => (
-              <option key={s} value={s}>
-                {KANBAN_LABELS[s]}
-              </option>
-            ))}
-          </select>
+      <div className="mb-5 rounded-2xl border border-primary/20 bg-primary/[0.045] p-4 sm:p-5" data-testid={`homologacao-current-phase-${projectId}`}>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <p className="text-xs font-medium text-muted-foreground">Fase atual do fluxo de homologação</p>
+            <p className="mt-1 text-lg font-semibold leading-tight text-foreground">{KANBAN_LABELS[merged.kanbanStage]}</p>
+            {KANBAN_SIDE_STAGES.includes(merged.kanbanStage as (typeof KANBAN_SIDE_STAGES)[number])
+              && merged.previousKanbanStage && (
+                <p className="mt-2 inline-flex rounded-lg border border-white/10 bg-background/50 px-2.5 py-1.5 text-xs text-muted-foreground">
+                  Ao retomar, volta para {KANBAN_LABELS[merged.previousKanbanStage]}.
+                </p>
+              )}
+          </div>
+          <div className="w-full md:w-80">
+            <label htmlFor={`homologacao-stage-${projectId}`} className={labelCls}>Ação · mover projeto para outra fase</label>
+            <select
+              id={`homologacao-stage-${projectId}`}
+              value={merged.kanbanStage}
+              onChange={(event) => moveToStage(event.target.value as KanbanStage)}
+              disabled={patch.isPending}
+              className={inputCls}
+              data-testid={`select-homologacao-stage-${projectId}`}
+            >
+              {KANBAN_STAGES
+                .filter((stage) =>
+                  !KANBAN_SIDE_STAGES.includes(merged.kanbanStage as (typeof KANBAN_SIDE_STAGES)[number])
+                  || KANBAN_SIDE_STAGES.includes(stage as (typeof KANBAN_SIDE_STAGES)[number])
+                  || stage === merged.previousKanbanStage
+                )
+                .map((stage) => <option key={stage} value={stage}>{KANBAN_LABELS[stage]}</option>)}
+            </select>
+          </div>
         </div>
+        <div className="mt-4">
+          <p className="text-xs font-medium text-foreground/80 mb-2">
+            Checklist automático <span className="ml-1 text-muted-foreground">· {merged.stageChecklist?.filter((item) => item.done).length ?? 0} de {merged.stageChecklist?.length ?? 0} concluídos</span>
+          </p>
+          {merged.stageChecklist?.length ? (
+            <ul className="grid gap-2 sm:grid-cols-2">
+              {merged.stageChecklist.map((item) => (
+                <li
+                  key={item.id}
+                  className={`rounded-xl border px-3 py-2.5 text-sm leading-snug ${item.done
+                    ? "border-emerald-500/20 bg-emerald-500/5 text-emerald-300"
+                    : "border-white/10 bg-background/50 text-foreground/75"}`}
+                  data-testid={`homologacao-criterion-${item.id}-${projectId}`}
+                >
+                  <span aria-hidden="true" className="mr-1">{item.done ? "✓" : "○"}</span>{item.label}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="rounded-xl border border-white/10 bg-background/40 px-3 py-3 text-sm text-muted-foreground">Sem itens automáticos nesta fase lateral.</p>
+          )}
+        </div>
+      </div>
+
+      <div className="mb-5 rounded-2xl border border-white/5 bg-background/40 p-4 sm:p-5">
+        <p className="text-sm font-semibold text-foreground mb-1">Prazos previstos por fase</p>
+        <p className="text-xs text-muted-foreground mb-4">Datas estimadas para acompanhamento do fluxo.</p>
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          {KANBAN_MAIN_STAGES.map((stage) => (
+            <div key={stage}>
+              <label htmlFor={`homologacao-date-${stage}-${projectId}`} className={labelCls}>{KANBAN_LABELS[stage]}</label>
+              <input
+                id={`homologacao-date-${stage}-${projectId}`}
+                type="date"
+                value={merged.datasPrevistas?.[stage] ?? ""}
+                onChange={(event) => setDraft((current) => ({
+                  ...current,
+                  datasPrevistas: { ...(merged.datasPrevistas ?? {}), [stage]: event.target.value },
+                }))}
+                onBlur={() => {
+                  const value = draft?.datasPrevistas?.[stage];
+                  if (value !== undefined) saveExpectedDate(stage, value);
+                }}
+                className={inputCls}
+                data-testid={`input-homologacao-date-${stage}-${projectId}`}
+              />
+            </div>
+          ))}
+        </div>
+      </div>
+
+        <div className="grid sm:grid-cols-2 gap-4">
+        <div>
+          <label htmlFor={`processo-dataEnvio-${projectId}`} className={labelCls}>Data de envio à concessionária</label>
+          <input
+            id={`processo-dataEnvio-${projectId}`}
+            type="date"
+            className={inputCls}
+            value={merged.dataEnvio ?? ""}
+            onChange={(event) => setDraft((current) => ({ ...current, dataEnvio: event.target.value || null }))}
+            onBlur={() => draft?.dataEnvio !== undefined && saveField("dataEnvio")}
+            data-testid={`input-homologacao-data-envio-${projectId}`}
+          />
+        </div>
+        <div>
+          <label htmlFor={`processo-dataAprovacao-${projectId}`} className={labelCls}>Data da aprovação</label>
+          <input
+            id={`processo-dataAprovacao-${projectId}`}
+            type="date"
+            className={inputCls}
+            value={merged.dataAprovacao ?? ""}
+            onChange={(event) => setDraft((current) => ({ ...current, dataAprovacao: event.target.value || null }))}
+            onBlur={() => draft?.dataAprovacao !== undefined && saveField("dataAprovacao")}
+            data-testid={`input-homologacao-data-aprovacao-${projectId}`}
+          />
+        </div>
+        <div>
+          <label htmlFor={`processo-dataVistoria-${projectId}`} className={labelCls}>Data da vistoria</label>
+          <input
+            id={`processo-dataVistoria-${projectId}`}
+            type="date"
+            className={inputCls}
+            value={merged.dataVistoria ?? ""}
+            onChange={(event) => setDraft((current) => ({ ...current, dataVistoria: event.target.value || null }))}
+            onBlur={() => draft?.dataVistoria !== undefined && saveField("dataVistoria")}
+            data-testid={`input-homologacao-data-vistoria-${projectId}`}
+          />
+        </div>
+        <div>
+          <label htmlFor={`processo-dataAtivacao-${projectId}`} className={labelCls}>Data da ativação</label>
+          <input
+            id={`processo-dataAtivacao-${projectId}`}
+            type="date"
+            className={inputCls}
+            value={merged.dataAtivacao ?? ""}
+            onChange={(event) => setDraft((current) => ({ ...current, dataAtivacao: event.target.value || null }))}
+            onBlur={() => draft?.dataAtivacao !== undefined && saveField("dataAtivacao")}
+            data-testid={`input-homologacao-data-ativacao-${projectId}`}
+          />
+        </div>
+        <div className="flex flex-wrap items-end gap-2 md:col-span-2">
+          <button
+            type="button"
+            onClick={recordInspectionRequest}
+            disabled={patch.isPending || Boolean(merged.vistoriaSolicitadaAt)}
+            className="min-h-10 rounded-xl border border-white/15 px-3 py-2 text-xs font-medium text-foreground hover:bg-white/5 disabled:opacity-50"
+            data-testid={`button-homologacao-inspection-request-${projectId}`}
+          >
+            {merged.vistoriaSolicitadaAt
+              ? `Vistoria solicitada em ${new Date(merged.vistoriaSolicitadaAt).toLocaleDateString("pt-BR")}`
+              : "Registrar solicitação de vistoria"}
+          </button>
+          {isAdminView && merged.kanbanStage === "aprovacao" && (
+            <button
+              type="button"
+              onClick={() => patch.mutate({ montagemConcluidaAt: new Date().toISOString() })}
+              disabled={patch.isPending || Boolean(merged.montagemConcluidaAt)}
+              className="min-h-10 rounded-xl bg-primary px-3 py-2 text-xs font-semibold text-primary-foreground disabled:opacity-50"
+              data-testid={`button-homologacao-assembly-complete-${projectId}`}
+            >
+              {merged.montagemConcluidaAt ? "Montagem concluída" : "Confirmar montagem concluída"}
+            </button>
+          )}
+          {isAdminView && merged.kanbanStage === "pagamento" && (
+            <button
+              type="button"
+              onClick={() => patch.mutate({ pagamentoLiberadoAt: new Date().toISOString() })}
+              disabled={patch.isPending || Boolean(merged.pagamentoLiberadoAt)}
+              className="min-h-10 rounded-xl bg-primary px-3 py-2 text-xs font-semibold text-primary-foreground disabled:opacity-50"
+              data-testid={`button-homologacao-payment-release-${projectId}`}
+            >
+              {merged.pagamentoLiberadoAt ? "Pagamento liberado" : "Liberar pagamento"}
+            </button>
+          )}
+        </div>
+      </div>
+
+      {merged.stageHistory?.length > 0 && (
+        <div className="mt-5 rounded-2xl border border-white/5 bg-background/40 p-4 sm:p-5">
+          <p className="text-sm font-semibold text-foreground mb-3">Histórico de movimentações</p>
+          <ol className="space-y-2">
+            {[...merged.stageHistory].reverse().slice(0, 8).map((entry) => (
+              <li key={entry.id} className="grid gap-1 rounded-xl border border-white/5 bg-card/60 px-3 py-2.5 text-xs sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center" data-testid={`homologacao-history-${entry.id}`}>
+                <span className="min-w-0 text-foreground">
+                  {entry.fromStage ? `${KANBAN_LABELS[entry.fromStage as KanbanStage] ?? entry.fromStage} → ` : "Entrada → "}
+                  <span className="font-semibold">{KANBAN_LABELS[entry.toStage as KanbanStage] ?? entry.toStage}</span>
+                </span>
+                <span className="text-muted-foreground">
+                  {entry.actorLabel} · {new Date(entry.createdAt).toLocaleString("pt-BR")}
+                </span>
+              </li>
+            ))}
+          </ol>
+        </div>
+      )}
+      <div className="mt-4 grid md:grid-cols-2 gap-4">
         <div>
           <label htmlFor="processo-ucNumero" className={labelCls}>Nº do cliente (UC) · obrigatório</label>
           <input
@@ -512,32 +701,6 @@ export function ProcessoFicha({
               ))}
             </div>
           )}
-        </div>
-      </div>
-
-      {/* Datas previstas por fase */}
-      <div className="mt-5">
-        <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground mb-2">
-          Datas previstas por fase
-        </p>
-        <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
-          {KANBAN_STAGES.map((s) => (
-            <div key={s}>
-              <label className={labelCls}>{KANBAN_LABELS[s]}</label>
-              <input
-                type="date"
-                className={inputCls}
-                value={merged.datasPrevistas?.[s] ?? ""}
-                onChange={(e) => {
-                  const datas = { ...(merged.datasPrevistas ?? {}) };
-                  if (e.target.value) datas[s] = e.target.value;
-                  else delete datas[s];
-                  setDraft((d) => ({ ...d, datasPrevistas: datas }));
-                }}
-                onBlur={() => draft?.datasPrevistas !== undefined && saveField("datasPrevistas")}
-              />
-            </div>
-          ))}
         </div>
       </div>
 

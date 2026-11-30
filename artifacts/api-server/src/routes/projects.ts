@@ -13,6 +13,7 @@ import { resolveSession } from "../lib/auth";
 import { ObjectStorageService } from "../lib/objectStorage";
 import { comprovanteStore } from "../lib/comprovanteStore";
 import { ensureClientIntakeDocuments } from "../lib/client-intake";
+import { autoAdvanceHomologacao } from "../lib/homologacao-workflow";
 
 const objectStorage = new ObjectStorageService();
 
@@ -430,6 +431,7 @@ router.post("/documents/:id/upload", requireAuth, uploadSingle, async (req, res)
       .where(eq(documentsTable.id, id))
       .returning();
 
+    await autoAdvanceHomologacao(doc.projectId);
     res.json(formatDocument(updated));
   } catch (err) {
     req.log.error({ err }, "Failed to upload document");

@@ -24,6 +24,7 @@ import {
   buildInviteWhatsAppText,
   buildMessageWhatsAppText,
 } from "../lib/messaging";
+import { autoAdvanceHomologacao } from "../lib/homologacao-workflow";
 
 const router: IRouter = Router();
 const objectStorage = new ObjectStorageService();
@@ -441,6 +442,7 @@ router.post("/admin/documents/:id/upload", requireAdmin, uploadSingle, async (re
       .set({ fileUrl, objectPath, uploadedAt: new Date(), type: "available_download" })
       .where(eq(documentsTable.id, id)).returning();
 
+    await autoAdvanceHomologacao(doc.projectId);
     res.json(formatDocument(updated));
   } catch (err) {
     req.log.error({ err }, "Admin: failed to upload document");
@@ -492,6 +494,9 @@ router.post("/admin/projects/:id/payments", requireAdmin, async (req, res) => {
       projectId, installmentNumber: Number(installmentNumber), amount: Number(amount),
       dueDate, paidDate: paidDate || null, status: status ?? "pending", description: description || null,
     }).returning();
+    if (payment.status === "paid" || payment.status === "pago") {
+      await autoAdvanceHomologacao(projectId);
+    }
     res.status(201).json(formatPayment(payment));
   } catch (err) {
     req.log.error({ err }, "Admin: failed to create payment"); res.status(500).json({ message: "Erro interno" });
@@ -511,6 +516,7 @@ router.patch("/admin/payments/:id", requireAdmin, async (req, res) => {
     if (description !== undefined) update.description = description || null;
     const [updated] = await db.update(paymentsTable).set(update).where(eq(paymentsTable.id, id)).returning();
     if (!updated) { res.status(404).json({ message: "Pagamento não encontrado" }); return; }
+    await autoAdvanceHomologacao(updated.projectId);
     res.json(formatPayment(updated));
   } catch (err) {
     req.log.error({ err }, "Admin: failed to update payment"); res.status(500).json({ message: "Erro interno" });

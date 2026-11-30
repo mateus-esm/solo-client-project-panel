@@ -23,6 +23,7 @@ export * from "./pipeline";
 export * from "./services";
 export * from "./checklists";
 export * from "./homologacao";
+export * from "./homologacao-workflow";
 export * from "./installers";
 export * from "./procurement";
 export * from "./clients";

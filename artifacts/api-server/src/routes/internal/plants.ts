@@ -10,6 +10,7 @@ import { db } from "@workspace/db";
 import { plantsTable, projectsTable } from "@workspace/db/schema";
 import { eq, asc } from "drizzle-orm";
 import { z } from "zod/v4";
+import { autoAdvanceHomologacao } from "../../lib/homologacao-workflow";
 
 const router: IRouter = Router();
 
@@ -103,6 +104,7 @@ router.post("/plants", async (req, res) => {
       }
     }
     const [plant] = await db.insert(plantsTable).values(parsed.data).returning();
+    if (plant.projectId != null) await autoAdvanceHomologacao(plant.projectId);
     res.status(201).json(plant);
   } catch (err) {
     req.log.error({ err }, "Failed to create plant");
@@ -127,6 +129,7 @@ router.patch("/plants/:id", async (req, res) => {
       res.status(404).json({ message: "Usina não encontrada" });
       return;
     }
+    if (plant.projectId != null) await autoAdvanceHomologacao(plant.projectId);
     res.json(plant);
   } catch (err) {
     req.log.error({ err }, "Failed to update plant");

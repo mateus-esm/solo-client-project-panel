@@ -3,6 +3,7 @@ import { db } from "@workspace/db";
 import { projectsTable, paymentsTable } from "@workspace/db/schema";
 import { eq, asc, and, sql } from "drizzle-orm";
 import { z } from "zod/v4";
+import { autoAdvanceHomologacao } from "../../lib/homologacao-workflow";
 
 const router: IRouter = Router();
 
@@ -338,6 +339,7 @@ router.patch("/payments/:id", async (req, res) => {
       res.status(404).json({ message: "Parcela não encontrada" });
       return;
     }
+    await autoAdvanceHomologacao(row.projectId);
     res.json(row);
   } catch (err) {
     req.log.error({ err }, "Failed to update payment");

@@ -2,26 +2,14 @@ import { pgTable, serial, text, integer, timestamp, boolean, jsonb, index } from
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod/v4";
 
-// Internal kanban stages of the homologação workflow (technician portal).
-export const HOMOLOGACAO_KANBAN_STAGES = [
-  "projeto_eletrico",
-  "art",
-  "envio_concessionaria",
-  "acompanhamento",
-  "aprovacao",
-  "vistoria_concluido",
-] as const;
-
-export type HomologacaoKanbanStage = (typeof HOMOLOGACAO_KANBAN_STAGES)[number];
-
-export const HOMOLOGACAO_KANBAN_LABELS: Record<HomologacaoKanbanStage, string> = {
-  projeto_eletrico: "Projeto Elétrico",
-  art: "ART",
-  envio_concessionaria: "Envio à Concessionária",
-  acompanhamento: "Acompanhamento",
-  aprovacao: "Aprovação",
-  vistoria_concluido: "Vistoria / Concluído",
-};
+export {
+  HOMOLOGACAO_KANBAN_LABELS,
+  HOMOLOGACAO_KANBAN_MAIN_STAGES,
+  HOMOLOGACAO_KANBAN_SIDE_STAGES,
+  HOMOLOGACAO_KANBAN_STAGES,
+  type HomologacaoKanbanMainStage,
+  type HomologacaoKanbanStage,
+} from "./homologacao-workflow";
 
 export const homologacaoTechniciansTable = pgTable("homologacao_technicians", {
   id: serial("id").primaryKey(),
@@ -79,6 +67,15 @@ export const homologacaoProcessosTable = pgTable("homologacao_processos", {
   emailAcompanhamento: text("email_acompanhamento"),
   // Map kanbanStage -> expected date (YYYY-MM-DD), updated as the process evolves.
   datasPrevistas: jsonb("datas_previstas").$type<Record<string, string>>().default({}),
+  previousKanbanStage: text("previous_kanban_stage"),
+  dataEnvio: text("data_envio"),
+  dataAprovacao: text("data_aprovacao"),
+  vistoriaSolicitadaAt: timestamp("vistoria_solicitada_at"),
+  dataVistoria: text("data_vistoria"),
+  dataAtivacao: text("data_ativacao"),
+  montagemConcluidaAt: timestamp("montagem_concluida_at"),
+  pagamentoLiberadoAt: timestamp("pagamento_liberado_at"),
+  aprovacaoAvisoEnviadoAt: timestamp("aprovacao_aviso_enviado_at"),
   artPaga: boolean("art_paga").notNull().default(false),
   artNfUrl: text("art_nf_url"),
   artNfObjectPath: text("art_nf_object_path"),
@@ -97,6 +94,18 @@ export const insertHomologacaoProcessoSchema = createInsertSchema(
 ).omit({ id: true, createdAt: true, updatedAt: true });
 export type InsertHomologacaoProcesso = z.infer<typeof insertHomologacaoProcessoSchema>;
 export type HomologacaoProcesso = typeof homologacaoProcessosTable.$inferSelect;
+
+export const homologacaoStageHistoryTable = pgTable("homologacao_stage_history", {
+  id: serial("id").primaryKey(),
+  projectId: integer("project_id").notNull(),
+  fromStage: text("from_stage"),
+  toStage: text("to_stage").notNull(),
+  actorType: text("actor_type").notNull(),
+  actorLabel: text("actor_label").notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (table) => [
+  index("IDX_homologacao_stage_history_project").on(table.projectId, table.createdAt),
+]);
 
 export const homologacaoGmailSettingsTable = pgTable("homologacao_gmail_settings", {
   id: integer("id").primaryKey().default(1),

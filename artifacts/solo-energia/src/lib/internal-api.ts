@@ -1,5 +1,6 @@
 // Typed fetch helper + shared types/constants for the internal ERP pages.
 // Mirrors lib/db/src/schema/pipeline.ts (kept in sync manually — spec decision for hour-1).
+import type { HomologacaoChecklistItem, HomologacaoKanbanStage } from "@workspace/db/homologacao-workflow";
 
 // Macro-etapas do pipeline (colunas do kanban). Compras + Logística não são mais
 // etapas: viraram trilha paralela de suprimentos derivada das compras do projeto.
@@ -189,6 +190,10 @@ export interface InternalProject {
   homologacaoPix: string | null;
   enelStatus?: string | null;
   enelStatusUpdatedAt?: string | null;
+  homologacaoKanbanStage?: HomologacaoKanbanStage | null;
+  homologacaoPreviousStage?: HomologacaoKanbanStage | null;
+  homologacaoDatasPrevistas?: Record<string, string>;
+  homologacaoStageChecklist?: HomologacaoChecklistItem[];
   clientPaymentSummary?: {
     planTotal: number;
     received: number;

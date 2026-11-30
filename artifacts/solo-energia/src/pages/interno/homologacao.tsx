@@ -10,6 +10,12 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { api, formatBRL, STAGE_LABELS, subStageTitle, type InternalProject, type Technician } from "@/lib/internal-api";
 import { isHomologacaoProject } from "@/lib/homologacao-projects";
+import {
+  HOMOLOGACAO_KANBAN_LABELS,
+  HOMOLOGACAO_KANBAN_SIDE_STAGES,
+  HOMOLOGACAO_KANBAN_STAGES,
+  type HomologacaoKanbanStage,
+} from "@workspace/db/homologacao-workflow";
 
 const ALL = "__all__";
 const PAID = "__paid__";
@@ -139,6 +145,64 @@ export default function HomologacaoPage() {
         </Select>
       </div>
 
+      {!isLoading && !error && (
+        <section className="mb-6" aria-label="Kanban de homologação">
+          <h2 className="mb-3 text-sm font-medium text-foreground">Fases da homologação</h2>
+          <div className="flex gap-3 overflow-x-auto pb-3 snap-x snap-mandatory">
+            {HOMOLOGACAO_KANBAN_STAGES.map((stage) => {
+              const cards = visibleProjects.filter((project) => project.homologacaoKanbanStage === stage);
+              return (
+                <div key={stage} className="w-[min(82vw,19rem)] shrink-0 snap-start sm:w-72">
+                  <div className="mb-2 flex items-center justify-between px-1">
+                    <p className="text-xs font-semibold uppercase tracking-wide text-foreground/80">
+                      {HOMOLOGACAO_KANBAN_LABELS[stage]}
+                    </p>
+                    <span className="rounded-full bg-white/5 px-2.5 py-1 text-xs font-medium tabular-nums text-muted-foreground">{cards.length}</span>
+                  </div>
+                  <div className="min-h-24 space-y-2 rounded-2xl bg-white/[0.025] p-2">
+                    {cards.map((project) => (
+                      <Link
+                        key={project.id}
+                        href={`/interno/projetos/${project.id}`}
+                        className="block rounded-xl border border-white/10 bg-card p-3 transition-colors hover:border-primary/30"
+                        data-testid={`homologacao-admin-card-${project.id}`}
+                      >
+                        <p className="truncate text-sm font-medium text-foreground">{project.clientName}</p>
+                        <p className="mt-1 text-[10px] text-muted-foreground">
+                          {technicianName.get(project.homologacaoTechnicianId ?? -1) ?? "Técnico não atribuído"}
+                        </p>
+                        {project.homologacaoKanbanStage && (
+                          <ul className="mt-2 space-y-1.5 border-t border-white/5 pt-2">
+                            {(project.homologacaoStageChecklist ?? []).map((item) => (
+                              <li key={item.id} className={`text-xs leading-snug ${item.done ? "text-emerald-300" : "text-muted-foreground"}`}>
+                                <span aria-hidden="true" className="mr-1">{item.done ? "✓" : "○"}</span>{item.label}
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                        {project.homologacaoKanbanStage
+                          && HOMOLOGACAO_KANBAN_SIDE_STAGES.includes(project.homologacaoKanbanStage as (typeof HOMOLOGACAO_KANBAN_SIDE_STAGES)[number])
+                          && project.homologacaoPreviousStage && (
+                            <p className="mt-2 text-xs text-muted-foreground">
+                              Fase anterior: <span className="font-medium text-foreground/80">{HOMOLOGACAO_KANBAN_LABELS[project.homologacaoPreviousStage]}</span>
+                            </p>
+                          )}
+                        {project.homologacaoDatasPrevistas?.[stage] && (
+                          <p className="mt-2 text-xs text-muted-foreground">
+                            Previsão desta fase: <span className="font-medium text-foreground/80">{new Date(`${project.homologacaoDatasPrevistas[stage]}T00:00:00`).toLocaleDateString("pt-BR")}</span>
+                          </p>
+                        )}
+                      </Link>
+                    ))}
+                    {cards.length === 0 && <p className="py-5 text-center text-xs text-muted-foreground">Nenhum projeto nesta fase</p>}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
       {isLoading ? (
         <div className="space-y-3">
           {[1, 2, 3].map((i) => (
@@ -186,7 +250,11 @@ export default function HomologacaoPage() {
                       </p>
                     </td>
                     <td className="px-4 py-3">
-                      <Badge variant="secondary">{subStageLabel(p)}</Badge>
+                      <Badge variant="secondary">
+                        {p.homologacaoKanbanStage
+                          ? HOMOLOGACAO_KANBAN_LABELS[p.homologacaoKanbanStage as HomologacaoKanbanStage]
+                          : subStageLabel(p)}
+                      </Badge>
                       <p className="text-[11px] text-muted-foreground mt-1">{STAGE_LABELS[p.stage] ?? p.stage}</p>
                     </td>
                     <td className="px-4 py-3 min-w-48">

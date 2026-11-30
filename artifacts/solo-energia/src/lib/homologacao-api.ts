@@ -1,25 +1,20 @@
 // Shared types/constants for the homologação technician portal.
-// Mirrors lib/db/src/schema/homologacao.ts (kept in sync manually).
+import {
+  HOMOLOGACAO_KANBAN_LABELS,
+  HOMOLOGACAO_KANBAN_MAIN_STAGES,
+  HOMOLOGACAO_KANBAN_SIDE_STAGES,
+  HOMOLOGACAO_KANBAN_STAGES,
+  type HomologacaoChecklistItem,
+  type HomologacaoKanbanMainStage,
+  type HomologacaoKanbanStage,
+} from "@workspace/db/homologacao-workflow";
 
-export const KANBAN_STAGES = [
-  "projeto_eletrico",
-  "art",
-  "envio_concessionaria",
-  "acompanhamento",
-  "aprovacao",
-  "vistoria_concluido",
-] as const;
-
-export type KanbanStage = (typeof KANBAN_STAGES)[number];
-
-export const KANBAN_LABELS: Record<KanbanStage, string> = {
-  projeto_eletrico: "Projeto Elétrico",
-  art: "ART",
-  envio_concessionaria: "Envio à Concessionária",
-  acompanhamento: "Acompanhamento",
-  aprovacao: "Aprovação",
-  vistoria_concluido: "Vistoria / Concluído",
-};
+export const KANBAN_STAGES = HOMOLOGACAO_KANBAN_STAGES;
+export const KANBAN_MAIN_STAGES = HOMOLOGACAO_KANBAN_MAIN_STAGES;
+export const KANBAN_SIDE_STAGES = HOMOLOGACAO_KANBAN_SIDE_STAGES;
+export const KANBAN_LABELS = HOMOLOGACAO_KANBAN_LABELS;
+export type KanbanStage = HomologacaoKanbanStage;
+export type KanbanMainStage = HomologacaoKanbanMainStage;
 
 export const PIPELINE_STAGE_LABELS: Record<string, string> = {
   onboarding: "Onboarding",
@@ -37,13 +32,30 @@ export interface Processo {
   id: number;
   projectId: number;
   kanbanStage: KanbanStage;
+  previousKanbanStage: KanbanMainStage | null;
   ucNumero: string | null;
   numeroSolicitacao: string | null;
+  dataEnvio: string | null;
   enelStatus: string | null;
   enelStatusUpdatedAt: string | null;
+  dataAprovacao: string | null;
+  vistoriaSolicitadaAt: string | null;
+  dataVistoria: string | null;
+  dataAtivacao: string | null;
+  montagemConcluidaAt: string | null;
+  pagamentoLiberadoAt: string | null;
+  datasPrevistas: Record<string, string> | null;
+  stageChecklist: HomologacaoChecklistItem[];
+  stageHistory: Array<{
+    id: number;
+    fromStage: string | null;
+    toStage: string;
+    actorType: string;
+    actorLabel: string;
+    createdAt: string;
+  }>;
   linksEnel: string | null;
   emailAcompanhamento: string | null;
-  datasPrevistas: Record<string, string> | null;
   artPaga: boolean;
   artNfUrl: string | null;
   missingDetails?: Array<{ field: string; label: string; anchor: string }>;
@@ -67,6 +79,9 @@ export interface KanbanProject {
   city: string;
   state: string;
   kanbanStage: KanbanStage;
+  previousKanbanStage: KanbanMainStage | null;
+  datasPrevistas: Record<string, string>;
+  stageChecklist: HomologacaoChecklistItem[];
   artPaga: boolean;
 }
 

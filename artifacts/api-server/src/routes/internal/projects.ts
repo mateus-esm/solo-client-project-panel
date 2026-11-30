@@ -36,6 +36,11 @@ import { stepCompletionPercent } from "../../lib/jestor";
 import { summarizeClientPayments } from "../../lib/client-payment-summary";
 import { resolveAcoes } from "../../lib/checklist-actions";
 import { getOrCreateProcesso, patchProcesso, processoPatchSchema } from "../homologacao";
+import {
+  autoAdvanceHomologacao,
+  getHomologacaoWorkflowView,
+  getHomologacaoWorkflowViews,
+} from "../../lib/homologacao-workflow";
 import { sendWhatsApp } from "../../lib/notifications";
 import {
   buildClientIntakeInviteText,
@@ -175,6 +180,12 @@ router.get("/projects", async (req, res) => {
     const projects = stageFilter
       ? await db.select().from(projectsTable).where(eq(projectsTable.stage, stageFilter)).orderBy(asc(projectsTable.id))
       : await db.select().from(projectsTable).orderBy(asc(projectsTable.id));
+    await Promise.all(projects
+      .filter((project) =>
+        project.stage === "projeto_homologacao"
+        || (project.subStage ?? "").startsWith("homologacao_")
+        || project.homologacaoTechnicianId != null)
+      .map((project) => getOrCreateProcesso(project.id)));
     const supplies = await supplySummaries(projects.map((p) => p.id));
     const intakeRows = projects.length
       ? await db
@@ -209,6 +220,9 @@ router.get("/projects", async (req, res) => {
     const homologacaoStatusByProject = new Map(
       homologacaoStatusRows.map((row) => [row.projectId, row]),
     );
+    const homologacaoWorkflowByProject = await getHomologacaoWorkflowViews(
+      homologacaoStatusRows.map((row) => row.projectId),
+    );
     const paymentsByProject = new Map<number, typeof paymentRows>();
     for (const row of paymentRows) {
       const list = paymentsByProject.get(row.projectId) ?? [];
@@ -220,6 +234,10 @@ router.get("/projects", async (req, res) => {
       supply: supplies.get(p.id) ?? EMPTY_SUPPLY,
       enelStatus: homologacaoStatusByProject.get(p.id)?.enelStatus ?? null,
       enelStatusUpdatedAt: homologacaoStatusByProject.get(p.id)?.enelStatusUpdatedAt ?? null,
+      homologacaoKanbanStage: homologacaoWorkflowByProject.get(p.id)?.kanbanStage ?? null,
+      homologacaoPreviousStage: homologacaoWorkflowByProject.get(p.id)?.previousKanbanStage ?? null,
+      homologacaoDatasPrevistas: homologacaoWorkflowByProject.get(p.id)?.datasPrevistas ?? {},
+      homologacaoStageChecklist: homologacaoWorkflowByProject.get(p.id)?.stageChecklist ?? [],
       clientIntakeStatus: intakeStatus.get(p.id) ?? null,
       clientPaymentSummary: summarizeClientPayments(
         p.paymentPlanType,
@@ -246,6 +264,9 @@ router.post("/projects", async (req, res) => {
       .insert(projectsTable)
       .values({ ...parsed.data, subStage, ...patch })
       .returning();
+    if (project.stage === "projeto_homologacao" || (project.subStage ?? "").startsWith("homologacao_")) {
+      await getOrCreateProcesso(project.id);
+    }
     res.status(201).json(project);
   } catch (err) {
     req.log.error({ err }, "Failed to create project");
@@ -585,6 +606,15 @@ router.patch("/projects/:id", async (req, res) => {
       });
     }
 
+    if (
+      updated.homologacaoTechnicianId != null
+      || updated.stage === "projeto_homologacao"
+      || (updated.subStage ?? "").startsWith("homologacao_")
+    ) {
+      await getOrCreateProcesso(id);
+      await autoAdvanceHomologacao(id);
+    }
+
     res.json(updated);
   } catch (err) {
     req.log.error({ err }, "Failed to update project");
@@ -754,6 +784,7 @@ router.get("/projects/:id/processo", async (req, res) => {
       return;
     }
     const processo = await getOrCreateProcesso(id);
+    const workflow = await getHomologacaoWorkflowView(id);
     const [lastReminderSend] = processo?.missingDetailsReminderLastStatus === "falhou"
       ? await db
           .select({ error: whatsappSendsTable.error })
@@ -767,7 +798,7 @@ router.get("/projects/:id/processo", async (req, res) => {
           .limit(1)
       : [];
     res.json({
-      ...processo,
+      ...(workflow ?? processo),
       reminder: processo
         ? {
             technicianId: processo.missingDetailsReminderTechnicianId,
@@ -834,8 +865,13 @@ router.patch("/projects/:id/processo", async (req, res) => {
       res.status(404).json({ message: "Projeto não encontrado" });
       return;
     }
-    res.json(await patchProcesso(id, parsed.data));
+    await patchProcesso(id, parsed.data, { type: "admin", label: "Gestor ERP" });
+    res.json(await getHomologacaoWorkflowView(id));
   } catch (err) {
+    if (err instanceof Error && err.message === "HOMOLOGACAO_SIDE_RETURN_ONLY") {
+      res.status(409).json({ message: "Ao sair de Pendências ou Pausado, retome a fase anterior do projeto." });
+      return;
+    }
     req.log.error({ err }, "Failed to patch processo (internal)");
     res.status(500).json({ message: "Internal server error" });
   }

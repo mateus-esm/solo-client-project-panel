@@ -22,6 +22,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
+import { isHomologacaoProject } from "@workspace/db/homologacao-workflow";
 import {
   api,
   STAGES,
@@ -609,12 +610,14 @@ export default function ProjetoDetalhePage() {
 
       <HomologacaoAssignment project={project} invalidateKey={queryKey} />
 
-      <div className="mb-6">
-        <ProcessoFicha
-          projectId={project.id}
-          basePath={`/internal/projects/${project.id}/processo`}
-        />
-      </div>
+      {isHomologacaoProject(project) && (
+        <div className="mb-6">
+          <ProcessoFicha
+            projectId={project.id}
+            basePath={`/internal/projects/${project.id}/processo`}
+          />
+        </div>
+      )}
 
       <div className="mb-6">
 

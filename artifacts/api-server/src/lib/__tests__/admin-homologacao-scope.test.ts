@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isHomologacaoProject } from "../../../../solo-energia/src/lib/homologacao-projects";
+import { isHomologacaoProject } from "@workspace/db/homologacao-workflow";
 
 describe("administrative homologation project scope", () => {
   it("includes technical preparation before homologation sub-stages", () => {
