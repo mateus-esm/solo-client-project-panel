@@ -1,8 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
   buildHomologacaoDetailsReminder,
+  getProjectTimeZone,
+  getProjectWeekWindow,
+  isDeadlineCurrentWeekOrOverdue,
   isInsideHomologacaoReminderWindow,
   isHomologacaoReminderDue,
+  isHomologacaoReminderProjectActive,
   missingHomologacaoDetails,
   nextHomologacaoReminderWindowStart,
 } from "../homologacao-details";
@@ -12,18 +16,72 @@ describe("homologação required details", () => {
     expect(missingHomologacaoDetails({
       ucNumero: "  ",
       numeroSolicitacao: "  ",
+      kanbanStage: "envio_concessionaria",
     }).map(({ field }) => field)).toEqual(["ucNumero", "numeroSolicitacao"]);
 
     expect(missingHomologacaoDetails({
       ucNumero: "123456",
       numeroSolicitacao: "PROTO-8",
+      kanbanStage: "envio_concessionaria",
     })).toEqual([]);
+  });
+
+  it("shows only missing information for the current and previous phases", () => {
+    const empty = { ucNumero: null, numeroSolicitacao: null };
+    expect(missingHomologacaoDetails({ ...empty, kanbanStage: "projeto_eletrico" })
+      .map(({ field }) => field)).toEqual(["ucNumero"]);
+    expect(missingHomologacaoDetails({ ...empty, kanbanStage: "envio_concessionaria" })
+      .map(({ field }) => field)).toEqual(["ucNumero", "numeroSolicitacao"]);
+    expect(missingHomologacaoDetails({
+      ...empty,
+      kanbanStage: "pausado",
+      previousKanbanStage: "assinatura_documentos",
+    }).map(({ field }) => field)).toEqual(["ucNumero"]);
+    expect(missingHomologacaoDetails({ ...empty, kanbanStage: "concluido" })).toEqual([]);
+  });
+
+  it("excludes completed, paused, side-stage, and paid projects from reminders", () => {
+    expect(isHomologacaoReminderProjectActive({
+      projectStage: "projeto_homologacao",
+      kanbanStage: "projeto_eletrico",
+    })).toBe(true);
+    for (const inactive of [
+      { projectStage: "concluido", kanbanStage: "projeto_eletrico" },
+      { projectStage: "pausado", kanbanStage: "projeto_eletrico" },
+      { projectStage: "projeto_homologacao", kanbanStage: "pendencias" },
+      { projectStage: "projeto_homologacao", kanbanStage: "pausado" },
+      { projectStage: "projeto_homologacao", kanbanStage: "concluido" },
+      { projectStage: "projeto_homologacao", kanbanStage: "projeto_eletrico", homologacaoPaid: true },
+      { projectStage: "projeto_homologacao", kanbanStage: "projeto_eletrico", dataDePagamento: "2026-11-30" },
+    ]) {
+      expect(isHomologacaoReminderProjectActive(inactive)).toBe(false);
+    }
+  });
+
+  it("uses each project's local week and includes all past deadlines", () => {
+    const now = new Date("2026-11-30T03:30:00Z");
+    const saoPaulo = getProjectTimeZone("SP");
+    const acre = getProjectTimeZone("AC");
+    expect(saoPaulo).toBe("America/Sao_Paulo");
+    expect(getProjectWeekWindow(now, saoPaulo)).toEqual({
+      startDate: "2026-11-30",
+      endDate: "2026-12-06",
+    });
+    expect(getProjectWeekWindow(now, acre)).toEqual({
+      startDate: "2026-11-23",
+      endDate: "2026-11-29",
+    });
+    expect(isDeadlineCurrentWeekOrOverdue("2026-11-30", now, saoPaulo)).toBe(true);
+    expect(isDeadlineCurrentWeekOrOverdue("2026-11-30", now, acre)).toBe(false);
+    expect(isDeadlineCurrentWeekOrOverdue("2026-11-20", now, acre)).toBe(true);
+    expect(isDeadlineCurrentWeekOrOverdue("not-a-date", now, acre)).toBe(false);
   });
 
   it("builds a technician-only reminder with actionable fields and a portal link", () => {
     const missing = missingHomologacaoDetails({
       ucNumero: null,
       numeroSolicitacao: " ",
+      kanbanStage: "envio_concessionaria",
     });
     const message = buildHomologacaoDetailsReminder(
       "Maria Silva",

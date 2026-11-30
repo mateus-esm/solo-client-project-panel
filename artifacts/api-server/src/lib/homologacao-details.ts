@@ -1,4 +1,9 @@
 import type { HomologacaoProcesso } from "@workspace/db/schema";
+import {
+  HOMOLOGACAO_KANBAN_MAIN_STAGES,
+  HOMOLOGACAO_KANBAN_SIDE_STAGES,
+  normalizeHomologacaoStage,
+} from "@workspace/db/homologacao-workflow";
 
 export const REQUIRED_HOMOLOGACAO_DETAILS = [
   {
@@ -15,10 +20,99 @@ export const REQUIRED_HOMOLOGACAO_DETAILS = [
 
 export type MissingHomologacaoDetail = (typeof REQUIRED_HOMOLOGACAO_DETAILS)[number];
 
-export function missingHomologacaoDetails(
-  processo: Pick<HomologacaoProcesso, "ucNumero" | "numeroSolicitacao">,
-): MissingHomologacaoDetail[] {
-  return REQUIRED_HOMOLOGACAO_DETAILS.filter(({ field }) => !processo[field]?.trim());
+type HomologacaoDetailsScope = Pick<HomologacaoProcesso, "ucNumero" | "numeroSolicitacao"> & {
+  kanbanStage?: string | null;
+  previousKanbanStage?: string | null;
+};
+
+const REQUIRED_DETAIL_STAGES: Record<MissingHomologacaoDetail["field"], (typeof HOMOLOGACAO_KANBAN_MAIN_STAGES)[number]> = {
+  ucNumero: "projeto_eletrico",
+  numeroSolicitacao: "envio_concessionaria",
+};
+
+export function missingHomologacaoDetails(processo: HomologacaoDetailsScope): MissingHomologacaoDetail[] {
+  const stage = normalizeHomologacaoStage(processo.kanbanStage);
+  if (stage === "concluido") return [];
+
+  const effectiveStage = (HOMOLOGACAO_KANBAN_SIDE_STAGES as readonly string[]).includes(stage)
+    ? normalizeHomologacaoStage(processo.previousKanbanStage)
+    : stage;
+  const currentIndex = HOMOLOGACAO_KANBAN_MAIN_STAGES.indexOf(
+    effectiveStage as (typeof HOMOLOGACAO_KANBAN_MAIN_STAGES)[number],
+  );
+
+  return REQUIRED_HOMOLOGACAO_DETAILS.filter(({ field }) => {
+    const requirementIndex = HOMOLOGACAO_KANBAN_MAIN_STAGES.indexOf(REQUIRED_DETAIL_STAGES[field]);
+    return requirementIndex <= currentIndex && !processo[field]?.trim();
+  });
+}
+
+export function isHomologacaoReminderProjectActive(input: {
+  projectStage?: string | null;
+  homologacaoPaid?: boolean | null;
+  dataDePagamento?: string | null;
+  kanbanStage?: string | null;
+}): boolean {
+  const stage = normalizeHomologacaoStage(input.kanbanStage);
+  return input.projectStage !== "concluido"
+    && input.projectStage !== "pausado"
+    && input.projectStage !== "pendencias"
+    && !input.homologacaoPaid
+    && !input.dataDePagamento
+    && stage !== "concluido"
+    && !(HOMOLOGACAO_KANBAN_SIDE_STAGES as readonly string[]).includes(stage);
+}
+
+const PROJECT_TIME_ZONES: Record<string, string> = {
+  AC: "America/Rio_Branco",
+  AM: "America/Manaus",
+  MT: "America/Cuiaba",
+  MS: "America/Campo_Grande",
+  RO: "America/Porto_Velho",
+  RR: "America/Boa_Vista",
+};
+
+export function getProjectTimeZone(state?: string | null): string {
+  return PROJECT_TIME_ZONES[(state ?? "").trim().toUpperCase()] ?? "America/Sao_Paulo";
+}
+
+function localDateParts(date: Date, timeZone: string) {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(date);
+  const values = Object.fromEntries(parts.map(({ type, value }) => [type, value]));
+  return { year: Number(values.year), month: Number(values.month), day: Number(values.day) };
+}
+
+export function getProjectLocalDate(now: Date, timeZone: string): string {
+  const local = localDateParts(now, timeZone);
+  return `${String(local.year).padStart(4, "0")}-${String(local.month).padStart(2, "0")}-${String(local.day).padStart(2, "0")}`;
+}
+
+export function getProjectWeekWindow(now: Date, timeZone: string): { startDate: string; endDate: string } {
+  const local = localDateParts(now, timeZone);
+  const localDate = new Date(Date.UTC(local.year, local.month - 1, local.day));
+  const daysSinceMonday = (localDate.getUTCDay() + 6) % 7;
+  const monday = new Date(localDate);
+  monday.setUTCDate(monday.getUTCDate() - daysSinceMonday);
+  const sunday = new Date(monday);
+  sunday.setUTCDate(sunday.getUTCDate() + 6);
+  return {
+    startDate: monday.toISOString().slice(0, 10),
+    endDate: sunday.toISOString().slice(0, 10),
+  };
+}
+
+export function isDeadlineCurrentWeekOrOverdue(
+  deadline: string,
+  now: Date,
+  timeZone: string,
+): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(deadline)) return false;
+  return deadline <= getProjectWeekWindow(now, timeZone).endDate;
 }
 
 export function isHomologacaoReminderDue(

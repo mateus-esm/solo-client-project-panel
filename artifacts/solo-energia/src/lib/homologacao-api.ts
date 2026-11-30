@@ -66,6 +66,7 @@ export interface Processo {
     nextAt: string | null;
     lastStatus: string | null;
     lastError: string | null;
+    canRetry?: boolean;
     waitingForWindow: boolean;
   };
   updatedAt: string;
@@ -99,7 +100,12 @@ export interface DashboardData {
     missingDetails: Array<{ field: string; label: string; anchor: string }>;
     nextRequiredAction: string;
   }>;
-  upcomingDeadlines: { projectId: number; clientName: string; label: string; date: string }[];
+  upcomingDeadlines: {
+    projectId: number;
+    clientName: string;
+    count: number;
+    deadlines: { label: string; date: string; overdue: boolean }[];
+  }[];
   recentProjects: {
     id: number;
     clientName: string;

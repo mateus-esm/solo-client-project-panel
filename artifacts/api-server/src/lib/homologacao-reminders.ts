@@ -12,6 +12,7 @@ import {
   buildHomologacaoDetailsReminder,
   isInsideHomologacaoReminderWindow,
   isHomologacaoReminderDue,
+  isHomologacaoReminderProjectActive,
   missingHomologacaoDetails,
   nextHomologacaoReminderWindowStart,
   type HomologacaoReminderWindow,
@@ -108,6 +109,19 @@ async function deferReminderUntilAllowedWindow(
     ));
 }
 
+async function cancelReminder(projectId: number): Promise<void> {
+  await db
+    .update(homologacaoProcessosTable)
+    .set({
+      missingDetailsReminderTechnicianId: null,
+      missingDetailsReminderNextAt: null,
+      missingDetailsReminderWaitingForWindow: false,
+      missingDetailsReminderLastStatus: "cancelado",
+      updatedAt: new Date(),
+    })
+    .where(eq(homologacaoProcessosTable.projectId, projectId));
+}
+
 async function getOrCreateProcess(projectId: number) {
   let [process] = await db
     .select()
@@ -183,7 +197,12 @@ async function recordReminderAttempt(input: {
   // completed form between the first scan and this send must cancel the send.
   const [[project], [process]] = await Promise.all([
     db
-      .select({ technicianId: projectsTable.homologacaoTechnicianId })
+      .select({
+        technicianId: projectsTable.homologacaoTechnicianId,
+        stage: projectsTable.stage,
+        homologacaoPago: projectsTable.homologacaoPago,
+        dataDePagamento: projectsTable.dataDePagamento,
+      })
       .from(projectsTable)
       .where(eq(projectsTable.id, input.projectId))
       .limit(1),
@@ -196,25 +215,24 @@ async function recordReminderAttempt(input: {
   if (
     project?.technicianId !== input.technicianId ||
     !process ||
+    !isHomologacaoReminderProjectActive({
+      projectStage: project.stage,
+      homologacaoPaid: project.homologacaoPago,
+      dataDePagamento: project.dataDePagamento,
+      kanbanStage: process.kanbanStage,
+    }) ||
     missingHomologacaoDetails(process).length === 0
   ) {
-    await db
-      .update(homologacaoProcessosTable)
-      .set({
-        missingDetailsReminderTechnicianId: null,
-        missingDetailsReminderNextAt: null,
-        missingDetailsReminderLastStatus: null,
-        updatedAt: new Date(),
-      })
-      .where(eq(homologacaoProcessosTable.projectId, input.projectId));
+    await cancelReminder(input.projectId);
     return false;
   }
 
+  const missing = missingHomologacaoDetails(process);
   const text = buildHomologacaoDetailsReminder(
     input.technicianName,
     input.projectId,
     input.clientName,
-    missingHomologacaoDetails(process),
+    missing,
     input.portalUrl,
   );
 
@@ -254,17 +272,31 @@ async function recordReminderAttempt(input: {
     sentBy: input.sentBy ?? "system",
   });
 
-  const [currentProject] = await db
-    .select({ technicianId: projectsTable.homologacaoTechnicianId })
-    .from(projectsTable)
-    .where(eq(projectsTable.id, input.projectId))
-    .limit(1);
-  const [currentProcess] = await db
-    .select()
-    .from(homologacaoProcessosTable)
-    .where(eq(homologacaoProcessosTable.projectId, input.projectId))
-    .limit(1);
-  const stillMissing = currentProcess ? missingHomologacaoDetails(currentProcess).length > 0 : false;
+  const [[currentProject], [currentProcess]] = await Promise.all([
+    db
+      .select({
+        technicianId: projectsTable.homologacaoTechnicianId,
+        stage: projectsTable.stage,
+        homologacaoPago: projectsTable.homologacaoPago,
+        dataDePagamento: projectsTable.dataDePagamento,
+      })
+      .from(projectsTable)
+      .where(eq(projectsTable.id, input.projectId))
+      .limit(1),
+    db
+      .select()
+      .from(homologacaoProcessosTable)
+      .where(eq(homologacaoProcessosTable.projectId, input.projectId))
+      .limit(1),
+  ]);
+  const stillMissing = currentProcess
+    && isHomologacaoReminderProjectActive({
+      projectStage: currentProject?.stage,
+      homologacaoPaid: currentProject?.homologacaoPago,
+      dataDePagamento: currentProject?.dataDePagamento,
+      kanbanStage: currentProcess.kanbanStage,
+    })
+    && missingHomologacaoDetails(currentProcess).length > 0;
 
   await db
     .update(homologacaoProcessosTable)
@@ -291,7 +323,7 @@ export type HomologacaoReminderRetryResult =
   | { ok: true; status: "enviado" | "falhou"; error: string | null }
   | {
       ok: false;
-      reason: "not_found" | "not_failed" | "details_complete" | "no_technician" | "not_configured" | "cooldown" | "claimed";
+      reason: "not_found" | "not_failed" | "details_complete" | "inactive_project" | "no_technician" | "not_configured" | "cooldown" | "claimed";
       message: string;
       retryAt?: Date;
     };
@@ -304,6 +336,9 @@ export async function retryFailedHomologacaoDetailsReminder(
       id: projectsTable.id,
       clientName: projectsTable.clientName,
       technicianId: projectsTable.homologacaoTechnicianId,
+      stage: projectsTable.stage,
+      homologacaoPago: projectsTable.homologacaoPago,
+      dataDePagamento: projectsTable.dataDePagamento,
     })
     .from(projectsTable)
     .where(eq(projectsTable.id, projectId))
@@ -318,6 +353,18 @@ export async function retryFailedHomologacaoDetailsReminder(
       ok: false,
       reason: "not_failed",
       message: "Só é possível tentar novamente após uma falha no último lembrete.",
+    };
+  }
+  if (!isHomologacaoReminderProjectActive({
+    projectStage: project.stage,
+    homologacaoPaid: project.homologacaoPago,
+    dataDePagamento: project.dataDePagamento,
+    kanbanStage: process.kanbanStage,
+  })) {
+    return {
+      ok: false,
+      reason: "inactive_project",
+      message: "O projeto está concluído, pausado ou pago; lembretes não são enviados.",
     };
   }
   if (missingHomologacaoDetails(process).length === 0) {
@@ -464,6 +511,9 @@ export async function runHomologacaoDetailsReminders(): Promise<number> {
       id: projectsTable.id,
       clientName: projectsTable.clientName,
       technicianId: projectsTable.homologacaoTechnicianId,
+      stage: projectsTable.stage,
+      homologacaoPago: projectsTable.homologacaoPago,
+      dataDePagamento: projectsTable.dataDePagamento,
     })
     .from(projectsTable)
     .where(isNotNull(projectsTable.homologacaoTechnicianId));
@@ -493,6 +543,16 @@ export async function runHomologacaoDetailsReminders(): Promise<number> {
     if (project.technicianId == null) continue;
     const process = await getOrCreateProcess(project.id);
     if (!process) continue;
+
+    if (!isHomologacaoReminderProjectActive({
+      projectStage: project.stage,
+      homologacaoPaid: project.homologacaoPago,
+      dataDePagamento: project.dataDePagamento,
+      kanbanStage: process.kanbanStage,
+    })) {
+      await cancelReminder(project.id);
+      continue;
+    }
 
     const missing = missingHomologacaoDetails(process);
     if (missing.length === 0) {

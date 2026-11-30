@@ -34,7 +34,12 @@ import {
   type AuthenticatedRequest,
 } from "../lib/homologacaoAuth";
 import { ensureClientIntakeDocuments } from "../lib/client-intake";
-import { missingHomologacaoDetails } from "../lib/homologacao-details";
+import {
+  getProjectLocalDate,
+  getProjectTimeZone,
+  isDeadlineCurrentWeekOrOverdue,
+  missingHomologacaoDetails,
+} from "../lib/homologacao-details";
 import { isValidCpf, signServiceContractSchema } from "../lib/service-proposal";
 import {
   autoAdvanceHomologacao,
@@ -448,18 +453,54 @@ router.get("/homologacao/dashboard", requireHomologacao, async (req: Authenticat
 
     // Upcoming deadlines: nearest expected date across ficha datasPrevistas +
     // project-level deadline fields.
-    const deadlines: { projectId: number; clientName: string; label: string; date: string }[] = [];
+    const deadlinesByProject = new Map<number, {
+      projectId: number;
+      clientName: string;
+      count: number;
+      deadlines: { label: string; date: string; overdue: boolean }[];
+    }>();
+    const now = new Date();
     for (const p of active) {
       const proc = procByProject.get(p.id);
+      const timeZone = getProjectTimeZone(p.state);
+      const projectToday = getProjectLocalDate(now, timeZone);
+      const currentStage = proc?.kanbanStage === "pendencias" || proc?.kanbanStage === "pausado"
+        ? proc.previousKanbanStage ?? "projeto_eletrico"
+        : proc?.kanbanStage ?? "projeto_eletrico";
+      const currentStageIndex = HOMOLOGACAO_KANBAN_MAIN_STAGES.indexOf(
+        currentStage as (typeof HOMOLOGACAO_KANBAN_MAIN_STAGES)[number],
+      );
+      const matchingDeadlines: { label: string; date: string; overdue: boolean }[] = [];
       if (proc?.datasPrevistas) {
         for (const [stage, date] of Object.entries(proc.datasPrevistas as Record<string, string>)) {
-          if (date) deadlines.push({ projectId: p.id, clientName: p.clientName, label: stage, date });
+          const stageIndex = HOMOLOGACAO_KANBAN_MAIN_STAGES.indexOf(
+            stage as (typeof HOMOLOGACAO_KANBAN_MAIN_STAGES)[number],
+          );
+          if (
+            date
+            && stageIndex >= currentStageIndex
+            && isDeadlineCurrentWeekOrOverdue(date, now, timeZone)
+          ) {
+            matchingDeadlines.push({ label: stage, date, overdue: date < projectToday });
+          }
         }
       }
       const fallback = p.estimatedActivation ?? p.dataConclusaoPrevista;
-      if (fallback) deadlines.push({ projectId: p.id, clientName: p.clientName, label: "conclusao", date: fallback });
+      if (fallback && isDeadlineCurrentWeekOrOverdue(fallback, now, timeZone)) {
+        matchingDeadlines.push({ label: "conclusao", date: fallback, overdue: fallback < projectToday });
+      }
+      if (matchingDeadlines.length > 0) {
+        matchingDeadlines.sort((a, b) => a.date.localeCompare(b.date));
+        deadlinesByProject.set(p.id, {
+          projectId: p.id,
+          clientName: p.clientName,
+          count: matchingDeadlines.length,
+          deadlines: matchingDeadlines,
+        });
+      }
     }
-    deadlines.sort((a, b) => a.date.localeCompare(b.date));
+    const deadlines = [...deadlinesByProject.values()]
+      .sort((a, b) => a.deadlines[0].date.localeCompare(b.deadlines[0].date));
 
     res.json({
       totals: {
@@ -469,7 +510,7 @@ router.get("/homologacao/dashboard", requireHomologacao, async (req: Authenticat
         concluidos: concluidos.length,
         artPendentes: processos.filter((p) => !p.artPaga).length,
       },
-      upcomingDeadlines: deadlines.slice(0, 8),
+      upcomingDeadlines: deadlines,
       recentProjects: active.slice(0, 6).map((project) => {
         const missingDetails = missingHomologacaoDetails(
           procByProject.get(project.id) ?? { ucNumero: null, numeroSolicitacao: null },

@@ -60,6 +60,7 @@ import {
   updateHomologacaoReminderSettings,
 } from "../../lib/homologacao-reminders";
 import {
+  isHomologacaoReminderProjectActive,
   isValidHomologacaoReminderTimeZone,
   missingHomologacaoDetails,
 } from "../../lib/homologacao-details";
@@ -776,6 +777,9 @@ router.get("/projects/:id/processo", async (req, res) => {
       .select({
         id: projectsTable.id,
         technicianId: projectsTable.homologacaoTechnicianId,
+        stage: projectsTable.stage,
+        homologacaoPago: projectsTable.homologacaoPago,
+        dataDePagamento: projectsTable.dataDePagamento,
       })
       .from(projectsTable)
       .where(eq(projectsTable.id, id));
@@ -799,6 +803,10 @@ router.get("/projects/:id/processo", async (req, res) => {
       : [];
     res.json({
       ...(workflow ?? processo),
+      missingDetails: missingHomologacaoDetails(workflow ?? processo ?? {
+        ucNumero: null,
+        numeroSolicitacao: null,
+      }),
       reminder: processo
         ? {
             technicianId: processo.missingDetailsReminderTechnicianId,
@@ -807,12 +815,29 @@ router.get("/projects/:id/processo", async (req, res) => {
             nextAt: processo.missingDetailsReminderNextAt,
             lastStatus: processo.missingDetailsReminderLastStatus,
             lastError: lastReminderSend?.error ?? null,
+            canRetry: Boolean(
+              processo.missingDetailsReminderLastStatus === "falhou"
+              && project.technicianId != null
+              && isHomologacaoReminderProjectActive({
+                projectStage: project.stage,
+                homologacaoPaid: project.homologacaoPago,
+                dataDePagamento: project.dataDePagamento,
+                kanbanStage: workflow?.kanbanStage ?? processo.kanbanStage,
+              })
+              && missingHomologacaoDetails(workflow ?? processo).length > 0,
+            ),
             waitingForWindow: Boolean(
               processo.missingDetailsReminderWaitingForWindow
               && processo.missingDetailsReminderNextAt
               && processo.missingDetailsReminderNextAt.getTime() > Date.now()
               && processo.missingDetailsReminderTechnicianId === project.technicianId
-              && missingHomologacaoDetails(processo).length > 0,
+              && missingHomologacaoDetails(workflow ?? processo).length > 0
+              && isHomologacaoReminderProjectActive({
+                projectStage: project.stage,
+                homologacaoPaid: project.homologacaoPago,
+                dataDePagamento: project.dataDePagamento,
+                kanbanStage: workflow?.kanbanStage ?? processo.kanbanStage,
+              }),
             ),
           }
         : null,

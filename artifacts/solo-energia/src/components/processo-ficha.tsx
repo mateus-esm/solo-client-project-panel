@@ -300,7 +300,7 @@ export function ProcessoFicha({
           <div>
             <p className="text-xs font-medium text-foreground">Lembrete automático ao técnico</p>
             <p className="text-xs text-muted-foreground mt-1">
-              Último status: {reminder?.lastStatus === "enviado" ? "Enviado" : reminder?.lastStatus === "falhou" ? "Falhou" : reminder?.lastStatus === "enviando" ? "Em andamento" : reminder?.lastStatus === "agendado" ? "Agendado" : reminder?.lastStatus === "concluido" ? "Encerrado — dados completos" : reminder?.lastStatus === "cancelado" ? "Cancelado — técnico não atribuído" : "Nenhuma tentativa"}
+              Último status: {reminder?.lastStatus === "enviado" ? "Enviado" : reminder?.lastStatus === "falhou" ? "Falhou" : reminder?.lastStatus === "enviando" ? "Em andamento" : reminder?.lastStatus === "agendado" ? "Agendado" : reminder?.lastStatus === "concluido" ? "Encerrado — dados completos" : reminder?.lastStatus === "cancelado" ? "Cancelado — projeto sem pendências elegíveis" : "Nenhuma tentativa"}
               {reminder?.lastSentAt ? ` · enviado em ${formatTimestamp(reminder.lastSentAt)}` : ""}
             </p>
             <p className="text-xs text-muted-foreground mt-1">
@@ -316,7 +316,7 @@ export function ProcessoFicha({
                 ({reminderSettings.timeZone}).
               </p>
             )}
-            {reminder?.lastStatus === "falhou" && (
+            {reminder?.lastStatus === "falhou" && reminder.canRetry && (
               <>
                 <p className="mt-2 text-xs text-destructive" data-testid={`text-reminder-error-${projectId}`}>
                   Motivo da falha: {reminder.lastError || "Não há detalhe registrado para esta tentativa."}

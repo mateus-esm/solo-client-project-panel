@@ -126,33 +126,50 @@ export default function HomologacaoDashboardPage() {
             )}
             <div className="bg-card border border-white/5 rounded-3xl p-6">
               <h2 className="text-sm font-medium text-foreground flex items-center gap-2 mb-4">
-                <Calendar className="w-4 h-4 text-primary" /> Próximos prazos
+                <Calendar className="w-4 h-4 text-primary" /> Próximos passos
               </h2>
               {data.upcomingDeadlines.length === 0 ? (
                 <p className="text-sm text-muted-foreground">Nenhum prazo cadastrado.</p>
               ) : (
                 <div className="space-y-2">
-                  {data.upcomingDeadlines.map((d, i) => {
-                    const overdue = new Date(`${d.date}T23:59:59`) < new Date();
-                    return (
-                      <Link key={i} href={`/homologacao/projetos/${d.projectId}`} className="flex items-center justify-between gap-3 bg-background/50 rounded-xl px-4 py-3 hover:bg-background/80 transition-colors">
-                          <div className="min-w-0">
-                            <p className="text-sm text-foreground truncate">{d.clientName}</p>
-                            <p className="text-xs text-muted-foreground">
-                              {DEADLINE_LABELS[d.label] ?? d.label}
-                            </p>
-                          </div>
-                          <span
-                            className={`text-xs shrink-0 ${
-                              overdue ? "text-destructive" : "text-muted-foreground"
-                            }`}
-                          >
-                            {overdue ? "Vencido · " : ""}
-                            {formatDate(d.date)}
+                  {data.upcomingDeadlines.map((project) => (
+                    <details
+                      key={project.projectId}
+                      className="group rounded-xl bg-background/50"
+                      data-testid={`details-upcoming-project-${project.projectId}`}
+                    >
+                      <summary
+                        className="flex cursor-pointer list-none items-center justify-between gap-3 rounded-xl px-4 py-3 hover:bg-background/80 transition-colors [&::-webkit-details-marker]:hidden"
+                        data-testid={`summary-upcoming-project-${project.projectId}`}
+                      >
+                        <span className="min-w-0 truncate text-sm text-foreground">{project.clientName}</span>
+                        <span className="flex shrink-0 items-center gap-2">
+                          <span className="rounded-full bg-primary/10 px-2 py-0.5 text-xs text-primary">
+                            {project.count} {project.count === 1 ? "prazo" : "prazos"}
                           </span>
-                                              </Link>
-                    );
-                  })}
+                          <ChevronRight className="h-4 w-4 text-muted-foreground transition-transform group-open:rotate-90" />
+                        </span>
+                      </summary>
+                      <div className="space-y-1 px-3 pb-3">
+                        {project.deadlines.map((deadline, index) => (
+                          <Link
+                            key={`${deadline.label}-${deadline.date}-${index}`}
+                            href={`/homologacao/projetos/${project.projectId}`}
+                            className="flex items-center justify-between gap-3 rounded-lg px-3 py-2 hover:bg-card transition-colors"
+                            data-testid={`link-upcoming-deadline-${project.projectId}-${index}`}
+                          >
+                            <span className="text-xs text-muted-foreground">
+                              {DEADLINE_LABELS[deadline.label] ?? deadline.label}
+                            </span>
+                            <span className={`shrink-0 text-xs ${deadline.overdue ? "text-destructive" : "text-muted-foreground"}`}>
+                              {deadline.overdue ? "Vencido · " : ""}
+                              {formatDate(deadline.date)}
+                            </span>
+                          </Link>
+                        ))}
+                      </div>
+                    </details>
+                  ))}
                 </div>
               )}
             </div>
