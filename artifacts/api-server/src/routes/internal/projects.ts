@@ -65,6 +65,11 @@ import {
   missingHomologacaoDetails,
 } from "../../lib/homologacao-details";
 import {
+  applyHomologacaoReclassification,
+  applyStageSchema,
+  previewHomologacaoReclassification,
+} from "../../lib/homologacao-reclassification";
+import {
   homologacaoAprovada,
   comprasGateError,
   STAGES_REQUIRING_HOMOLOGACAO,
@@ -767,6 +772,43 @@ router.patch("/homologacao/reminder-settings", async (req, res) => {
   } catch (err) {
     logger.error({ err }, "Failed to update homologacao reminder settings");
     res.status(500).json({ message: "Internal server error" });
+  }
+});
+
+router.get("/homologacao/reclassification/preview", async (req, res): Promise<void> => {
+  try {
+    res.json({ rows: await previewHomologacaoReclassification() });
+  } catch (err) {
+    req.log.error({ err }, "Failed to preview homologacao project reclassification");
+    res.status(500).json({ message: "Não foi possível gerar a prévia de reclassificação." });
+  }
+});
+
+const homologacaoReclassificationSchema = z.object({
+  projects: z.array(z.object({
+    projectId: z.number().int().positive(),
+    stage: applyStageSchema,
+  }).strict()).min(1).max(500),
+}).strict().refine(
+  ({ projects }) => new Set(projects.map(({ projectId }) => projectId)).size === projects.length,
+  { message: "Há projetos repetidos na seleção.", path: ["projects"] },
+);
+
+router.post("/homologacao/reclassification/apply", async (req, res): Promise<void> => {
+  const parsed = homologacaoReclassificationSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ message: "Seleção de reclassificação inválida.", errors: parsed.error.issues });
+    return;
+  }
+  try {
+    res.json(await applyHomologacaoReclassification(parsed.data.projects));
+  } catch (err) {
+    if (err instanceof Error && err.message.startsWith("HOMOLOGACAO_PROJECTS_OUT_OF_SCOPE:")) {
+      res.status(409).json({ message: "Um ou mais projetos não pertencem à homologação. Atualize a prévia e tente novamente." });
+      return;
+    }
+    req.log.error({ err }, "Failed to apply homologacao project reclassification");
+    res.status(500).json({ message: "Não foi possível aplicar a reclassificação." });
   }
 });
 

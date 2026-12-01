@@ -4,6 +4,7 @@ import { Link } from "wouter";
 import { AlertCircle, CheckCircle2, ExternalLink, FileCheck2, MapPin, Search, Wallet, Zap } from "lucide-react";
 import { InternalLayout } from "@/components/internal-layout";
 import { EnelGmailMonitor } from "@/components/enel-gmail-monitor";
+import { HomologacaoReclassification } from "@/components/homologacao-reclassification";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -95,6 +96,7 @@ export default function HomologacaoPage() {
       </div>
 
       <EnelGmailMonitor projects={projects ?? []} />
+      <HomologacaoReclassification />
 
       {!isLoading && !error && <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-3 mb-5">
         <button type="button" onClick={() => setPaymentFilter(ALL)} className="text-left bg-card border border-white/5 rounded-2xl p-4 hover:border-primary/30 transition-colors">
