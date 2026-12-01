@@ -1,4 +1,5 @@
 import { Router, type IRouter } from "express";
+import multer from "multer";
 import { db } from "@workspace/db";
 import {
   projectsTable,
@@ -16,6 +17,7 @@ import {
   defaultSubStage,
   homologacaoTechniciansTable,
   homologacaoProcessosTable,
+  homologacaoExtraServicesTable,
   homologacaoProjectContractsTable,
   projectPurchasesTable,
   clientsTable,
@@ -25,6 +27,7 @@ import {
   projectAccessEmailsTable,
   paymentsTable,
   whatsappSendsTable,
+  whatsappGroupsTable,
   type PipelineStage,
 } from "@workspace/db/schema";
 import { eq, and, asc, desc, sql, inArray } from "drizzle-orm";
@@ -42,6 +45,9 @@ import {
   getHomologacaoWorkflowViews,
 } from "../../lib/homologacao-workflow";
 import { sendWhatsApp } from "../../lib/notifications";
+import { ObjectStorageService } from "../../lib/objectStorage";
+import { sendText } from "../../lib/whatsmiau";
+import { expectedHomologacaoPaymentDate } from "../../lib/homologacao-finance";
 import {
   buildClientIntakeInviteText,
   buildMessageWhatsAppText,
@@ -77,6 +83,33 @@ import {
 } from "../../lib/homologacao-gate";
 
 const router: IRouter = Router();
+const objectStorage = new ObjectStorageService();
+const paymentUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 10 * 1024 * 1024 },
+});
+const uploadHomologacaoReceipt: import("express").RequestHandler = (req, res, next) => {
+  paymentUpload.single("file")(req, res, (err) => {
+    if (err) {
+      res.status(400).json({ message: "Comprovante inválido ou maior que 10 MB" });
+      return;
+    }
+    next();
+  });
+};
+const HOMOLOGACAO_RECEIPT_TYPES = ["application/pdf", "image/jpeg", "image/png"];
+const HOMOLOGACAO_EXTRA_TYPES = [
+  "Vistoria técnica prévia",
+  "Acompanhamento de obra",
+  "Vistoria pós-montagem",
+  "Outro",
+] as const;
+
+const homologacaoExtraSchema = z.object({
+  tipo: z.enum(HOMOLOGACAO_EXTRA_TYPES),
+  data: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  valor: z.number().finite().positive().max(1_000_000),
+}).strict();
 
 const stageSchema = z.enum(PIPELINE_STAGES);
 
@@ -87,7 +120,7 @@ const createProjectSchema = insertProjectSchema.extend({
 // Derived from insertProjectSchema, not from createProjectSchema: `.partial()` does not
 // strip an explicit `.default()`, so reusing the create schema would inject
 // stage="onboarding" into every PATCH and silently reset the project's stage.
-const updateProjectSchema = insertProjectSchema.partial().extend({
+const updateProjectSchema = insertProjectSchema.omit({ homologacaoPago: true }).partial().extend({
   stage: stageSchema.optional(),
   subStage: z.string().nullable().optional(),
 });
@@ -627,6 +660,233 @@ router.patch("/projects/:id", async (req, res) => {
     res.status(500).json({ message: "Internal server error" });
   }
 });
+
+router.get("/projects/:id/homologacao-payment", async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id < 1) {
+    res.status(400).json({ message: "ID inválido" });
+    return;
+  }
+  try {
+    const [project] = await db.select({
+      id: projectsTable.id,
+      clientName: projectsTable.clientName,
+      technicianId: projectsTable.homologacaoTechnicianId,
+      valorBase: projectsTable.homologacaoValor,
+      pago: projectsTable.homologacaoPago,
+      estimatedActivation: projectsTable.estimatedActivation,
+      dataConclusaoPrevista: projectsTable.dataConclusaoPrevista,
+    }).from(projectsTable).where(eq(projectsTable.id, id)).limit(1);
+    if (!project || project.technicianId == null) {
+      res.status(404).json({ message: "Projeto com técnico de homologação não encontrado" });
+      return;
+    }
+    const processo = await getOrCreateProcesso(id);
+    const extras = await db.select().from(homologacaoExtraServicesTable)
+      .where(eq(homologacaoExtraServicesTable.projectId, id))
+      .orderBy(desc(homologacaoExtraServicesTable.serviceDate), desc(homologacaoExtraServicesTable.id));
+    const payableExtras = extras.filter((extra) => extra.status !== "cancelado");
+    const extraTotal = payableExtras.reduce((sum, extra) => sum + extra.amount, 0);
+    const total = (project.valorBase ?? 0) + extraTotal;
+    res.json({
+      projectId: project.id,
+      clientName: project.clientName,
+      valorBase: project.valorBase,
+      extras: extras.map((extra) => ({
+        id: extra.id,
+        tipo: extra.type,
+        data: extra.serviceDate,
+        valor: extra.amount,
+        status: extra.status,
+      })),
+      extraTotal,
+      total,
+      pago: project.pago,
+      pagamentoStatus: processo.pagamentoStatus,
+      pagamentoEfetivadoAt: processo.pagamentoEfetivadoAt,
+      pagamentoConfirmadoAt: processo.pagamentoConfirmadoAt,
+      pagamentoContestacao: processo.pagamentoContestacao,
+      comprovanteUrl: processo.comprovanteObjectPath
+        ? `/api/storage${processo.comprovanteObjectPath}`
+        : null,
+      comprovanteFilename: processo.comprovanteFilename,
+      previsaoPagamento: expectedHomologacaoPaymentDate({
+        dataAtivacao: processo.dataAtivacao,
+        montagemConcluidaAt: processo.montagemConcluidaAt,
+        estimatedActivation: project.estimatedActivation,
+        dataConclusaoPrevista: project.dataConclusaoPrevista,
+      }),
+      etapa: processo.kanbanStage,
+    });
+  } catch (err) {
+    req.log.error({ err, projectId: id }, "Failed to load homologacao payment details");
+    res.status(500).json({ message: "Não foi possível carregar o pagamento do técnico" });
+  }
+});
+
+router.post("/projects/:id/homologacao-extra-services", async (req, res) => {
+  const id = Number(req.params.id);
+  const parsed = homologacaoExtraSchema.safeParse(req.body);
+  if (!Number.isInteger(id) || id < 1 || !parsed.success) {
+    res.status(400).json({ message: "Informe tipo, data e valor válidos para o serviço extra." });
+    return;
+  }
+  try {
+    const [project] = await db.select({
+      technicianId: projectsTable.homologacaoTechnicianId,
+    }).from(projectsTable).where(eq(projectsTable.id, id)).limit(1);
+    if (!project || project.technicianId == null) {
+      res.status(404).json({ message: "Projeto com técnico de homologação não encontrado" });
+      return;
+    }
+    const processo = await getOrCreateProcesso(id);
+    if (processo.pagamentoStatus !== "pendente") {
+      res.status(409).json({ message: "Não é possível alterar serviços extras após registrar o pagamento." });
+      return;
+    }
+    const [created] = await db.insert(homologacaoExtraServicesTable).values({
+      projectId: id,
+      type: parsed.data.tipo,
+      serviceDate: parsed.data.data,
+      amount: parsed.data.valor,
+      status: "pendente",
+    }).returning();
+    res.status(201).json({
+      id: created.id,
+      tipo: created.type,
+      data: created.serviceDate,
+      valor: created.amount,
+      status: created.status,
+    });
+  } catch (err) {
+    req.log.error({ err, projectId: id }, "Failed to add homologacao extra service");
+    res.status(500).json({ message: "Não foi possível adicionar o serviço extra" });
+  }
+});
+
+router.post(
+  "/projects/:id/homologacao-payment",
+  uploadHomologacaoReceipt,
+  async (req, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id < 1) {
+      res.status(400).json({ message: "ID inválido" });
+      return;
+    }
+    try {
+      const [project] = await db.select({
+        id: projectsTable.id,
+        clientName: projectsTable.clientName,
+        technicianId: projectsTable.homologacaoTechnicianId,
+        valorBase: projectsTable.homologacaoValor,
+      }).from(projectsTable).where(eq(projectsTable.id, id)).limit(1);
+      if (!project || project.technicianId == null) {
+        res.status(404).json({ message: "Projeto com técnico de homologação não encontrado" });
+        return;
+      }
+      if (!req.file || !HOMOLOGACAO_RECEIPT_TYPES.includes(req.file.mimetype)) {
+        res.status(400).json({ message: "Anexe o comprovante em PDF, JPG ou PNG." });
+        return;
+      }
+      const processo = await getOrCreateProcesso(id);
+      if (processo.kanbanStage !== "pagamento") {
+        res.status(409).json({ message: "O pagamento só pode ser registrado após a ativação, na etapa Pagamento." });
+        return;
+      }
+      if (!["pendente", "contestado"].includes(processo.pagamentoStatus)) {
+        res.status(409).json({ message: "Já existe um pagamento registrado para revisão." });
+        return;
+      }
+      const extras = await db.select({
+        amount: homologacaoExtraServicesTable.amount,
+        status: homologacaoExtraServicesTable.status,
+      }).from(homologacaoExtraServicesTable)
+        .where(eq(homologacaoExtraServicesTable.projectId, id));
+      const total = (project.valorBase ?? 0) + extras
+        .filter((extra) => extra.status !== "cancelado")
+        .reduce((sum, extra) => sum + extra.amount, 0);
+      if (total <= 0) {
+        res.status(409).json({ message: "Informe um valor de serviço ou adicione um serviço extra antes de registrar o pagamento." });
+        return;
+      }
+
+      const uploadURL = await objectStorage.getObjectEntityUploadURL();
+      const objectPath = objectStorage.normalizeObjectEntityPath(uploadURL);
+      const uploadResponse = await fetch(uploadURL, {
+        method: "PUT",
+        body: req.file.buffer,
+        headers: { "Content-Type": req.file.mimetype },
+      });
+      if (!uploadResponse.ok) {
+        req.log.error({ status: uploadResponse.status, projectId: id }, "Homologacao payment receipt upload failed");
+        res.status(502).json({ message: "Falha ao salvar o comprovante" });
+        return;
+      }
+
+      const now = new Date();
+      await db.transaction(async (tx) => {
+        await tx.update(homologacaoProcessosTable).set({
+          pagamentoStatus: "aguardando_confirmacao",
+          comprovanteObjectPath: objectPath,
+          comprovanteFilename: req.file!.originalname.split(/[\\/]/).pop()?.slice(0, 200) ?? "comprovante",
+          pagamentoEfetivadoAt: now,
+          pagamentoConfirmadoAt: null,
+          pagamentoContestacao: null,
+          updatedAt: now,
+        }).where(eq(homologacaoProcessosTable.projectId, id));
+        await tx.update(projectsTable).set({
+          homologacaoPago: true,
+        }).where(eq(projectsTable.id, id));
+        await tx.update(homologacaoExtraServicesTable).set({ status: "pago" })
+          .where(and(
+            eq(homologacaoExtraServicesTable.projectId, id),
+            eq(homologacaoExtraServicesTable.status, "pendente"),
+          ));
+      });
+
+      const [group] = await db.select({ jid: whatsappGroupsTable.jid })
+        .from(whatsappGroupsTable)
+        .where(and(
+          eq(whatsappGroupsTable.projectId, id),
+          eq(whatsappGroupsTable.kind, "homologacao"),
+        )).limit(1);
+      const body = [
+        "Pagamento do técnico registrado",
+        `Projeto: ${project.clientName} (#${id})`,
+        `Valor total: ${total.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}`,
+        "O comprovante está no portal. Acesse, revise e confirme o recebimento ou informe uma contestação.",
+      ].join("\n");
+      if (group?.jid) {
+        const result = await sendText(group.jid, body);
+        await db.insert(whatsappSendsTable).values({
+          projectId: id,
+          templateCode: "HML-PAYMENT-REVIEW",
+          targetType: "grupo",
+          targetKind: "homologacao",
+          targetJid: group.jid,
+          targetLabel: "Grupo da homologação",
+          body,
+          status: result.ok ? "enviado" : "falhou",
+          error: result.ok ? null : result.error,
+          sentBy: "system",
+        });
+        if (!result.ok) req.log.warn({ projectId: id, error: result.error }, "Could not notify technician group about payment");
+      } else {
+        req.log.warn({ projectId: id }, "No homologacao WhatsApp group to notify about payment");
+      }
+      res.status(201).json({
+        ok: true,
+        total,
+        pagamentoStatus: "aguardando_confirmacao",
+        comprovanteUrl: `/api/storage${objectPath}`,
+        comprovanteFilename: req.file.originalname,
+      });
+    } catch (err) {
+      req.log.error({ err, projectId: id }, "Failed to register homologacao payment");
+      res.status(500).json({ message: "Não foi possível registrar o pagamento" });
+    }
+  },
+);
 
 router.get("/projects/:id/homologacao-contract", async (req, res) => {
   try {

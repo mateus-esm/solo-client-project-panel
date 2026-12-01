@@ -6,9 +6,11 @@ import {
   homologacaoProjectContractsTable,
   homologacaoProcessosTable,
   homologacaoStageHistoryTable,
+  homologacaoExtraServicesTable,
   HOMOLOGACAO_KANBAN_STAGES,
   HOMOLOGACAO_KANBAN_MAIN_STAGES,
   buildDefaultHomologacaoDates,
+  defaultSubStage,
   normalizeHomologacaoStage,
   HOMOLOGACAO_TECHNICIAN_PROJECT_PATCH_SCHEMA,
   isHomologacaoProject,
@@ -57,6 +59,12 @@ import {
   moveHomologacaoStage,
   type HomologacaoStageActor,
 } from "../lib/homologacao-workflow";
+import {
+  expectedHomologacaoPaymentDate,
+  getHomologacaoFinanceRange,
+  summarizeHomologacaoFinanceRows,
+  type FinancePeriod,
+} from "../lib/homologacao-finance";
 
 const router: IRouter = Router();
 
@@ -595,29 +603,178 @@ router.get("/homologacao/dashboard", requireHomologacao, async (req: Authenticat
 router.get("/homologacao/financeiro", requireHomologacao, async (req: AuthenticatedRequest, res) => {
   try {
     const techId = req.technician!.id;
+    const periodRaw = typeof req.query.period === "string" ? req.query.period : "all";
+    if (!["all", "week", "month", "custom"].includes(periodRaw)) {
+      res.status(400).json({ message: "Período financeiro inválido" });
+      return;
+    }
+    const period = periodRaw as FinancePeriod;
+    const startDate = typeof req.query.startDate === "string" ? req.query.startDate : null;
+    const endDate = typeof req.query.endDate === "string" ? req.query.endDate : null;
+    if (
+      (startDate && !/^\d{4}-\d{2}-\d{2}$/.test(startDate))
+      || (endDate && !/^\d{4}-\d{2}-\d{2}$/.test(endDate))
+      || (period === "custom" && (!startDate || !endDate || startDate > endDate))
+    ) {
+      res.status(400).json({ message: "Informe um período personalizado válido" });
+      return;
+    }
+    const range = getHomologacaoFinanceRange(period, startDate, endDate);
     const assigned = await db
       .select(SAFE_PROJECT_FIELDS)
       .from(projectsTable)
       .where(eq(projectsTable.homologacaoTechnicianId, techId))
       .orderBy(asc(projectsTable.id));
 
-    const rows = assigned.map((p) => ({
+    const projectIds = assigned.map((p) => p.id);
+    const [processes, extras] = await Promise.all([
+      projectIds.length
+        ? db.select().from(homologacaoProcessosTable)
+          .where(inArray(homologacaoProcessosTable.projectId, projectIds))
+        : Promise.resolve([]),
+      projectIds.length
+        ? db.select().from(homologacaoExtraServicesTable)
+          .where(inArray(homologacaoExtraServicesTable.projectId, projectIds))
+        : Promise.resolve([]),
+    ]);
+    const processByProject = new Map(processes.map((process) => [process.projectId, process]));
+    const extrasByProject = new Map<number, typeof extras>();
+    for (const extra of extras) {
+      extrasByProject.set(extra.projectId, [...(extrasByProject.get(extra.projectId) ?? []), extra]);
+    }
+    const allRows = assigned.map((p) => {
+      const process = processByProject.get(p.id);
+      const projectExtras = (extrasByProject.get(p.id) ?? []).filter((extra) => extra.status !== "cancelado");
+      const extrasTotal = projectExtras.reduce((sum, extra) => sum + extra.amount, 0);
+      const valor = (p.homologacaoValor ?? 0) + extrasTotal;
+      const previsaoPagamento = expectedHomologacaoPaymentDate({
+        dataAtivacao: process?.dataAtivacao,
+        montagemConcluidaAt: process?.montagemConcluidaAt,
+        estimatedActivation: p.estimatedActivation,
+        dataConclusaoPrevista: p.dataConclusaoPrevista,
+      });
+      const dataReferencia = p.homologacaoPago
+        ? process?.pagamentoEfetivadoAt?.toISOString().slice(0, 10) ?? previsaoPagamento
+        : previsaoPagamento;
+      return {
       id: p.id,
       clientName: p.clientName,
       stage: p.stage,
-      valor: p.homologacaoValor,
+      valor,
+      valorBase: p.homologacaoValor,
+      extras: projectExtras.map((extra) => ({
+        id: extra.id,
+        tipo: extra.type,
+        data: extra.serviceDate,
+        valor: extra.amount,
+        status: extra.status,
+      })),
       pago: p.homologacaoPago,
       formaPagamento: p.homologacaoFormaPagamento,
-    }));
-    const recebido = rows.filter((r) => r.pago).reduce((s, r) => s + (r.valor ?? 0), 0);
-    const aReceber = rows.filter((r) => !r.pago).reduce((s, r) => s + (r.valor ?? 0), 0);
+      previsaoPagamento,
+      pagamentoStatus: process?.pagamentoStatus ?? (p.homologacaoPago ? "confirmado" : "pendente"),
+      pagamentoContestacao: process?.pagamentoContestacao ?? null,
+      comprovanteUrl: process?.comprovanteObjectPath
+        ? `/api/storage${process.comprovanteObjectPath}`
+        : null,
+      comprovanteFilename: process?.comprovanteFilename ?? null,
+      dataPagamento: process?.pagamentoEfetivadoAt?.toISOString().slice(0, 10) ?? null,
+      dataReferencia,
+    };
+    });
+    const { projects: rows, totals } = summarizeHomologacaoFinanceRows(allRows, range);
 
-    res.json({ totals: { recebido, aReceber, total: recebido + aReceber }, projects: rows });
+    res.json({
+      period,
+      range,
+      totals,
+      projects: rows,
+    });
   } catch (err) {
     req.log.error({ err }, "Failed to build homologacao financeiro");
     res.status(500).json({ message: "Internal server error" });
   }
 });
+
+const paymentReviewSchema = z.discriminatedUnion("decision", [
+  z.object({ decision: z.literal("confirmar") }).strict(),
+  z.object({
+    decision: z.literal("contestar"),
+    reason: z.string().trim().min(5).max(2000),
+  }).strict(),
+]);
+
+router.post(
+  "/homologacao/projects/:id/payment-review",
+  requireHomologacao,
+  async (req: AuthenticatedRequest, res) => {
+    const id = Number(req.params.id);
+    const parsed = paymentReviewSchema.safeParse(req.body);
+    if (!Number.isInteger(id) || id < 1 || !parsed.success) {
+      res.status(400).json({ message: "Informe uma confirmação ou uma contestação com motivo." });
+      return;
+    }
+    try {
+      const project = await requireHomologacaoProject(id, req.technician!.id);
+      if (!project) {
+        res.status(404).json({ message: "Projeto não encontrado" });
+        return;
+      }
+      const [process] = await db.select().from(homologacaoProcessosTable)
+        .where(eq(homologacaoProcessosTable.projectId, id)).limit(1);
+      if (!process || process.pagamentoStatus !== "aguardando_confirmacao") {
+        res.status(409).json({ message: "Não há pagamento aguardando sua revisão neste projeto." });
+        return;
+      }
+      if (process.kanbanStage !== "pagamento" || !process.comprovanteObjectPath) {
+        res.status(409).json({ message: "O comprovante ou a etapa de pagamento ainda não está disponível." });
+        return;
+      }
+
+      const confirming = parsed.data.decision === "confirmar";
+      const contestReason = parsed.data.decision === "contestar" ? parsed.data.reason : null;
+      const now = new Date();
+      const [reviewed] = await db.update(homologacaoProcessosTable).set({
+        pagamentoStatus: confirming ? "confirmado" : "contestado",
+        pagamentoConfirmadoAt: confirming ? now : null,
+        pagamentoContestacao: contestReason,
+        updatedAt: now,
+      }).where(and(
+        eq(homologacaoProcessosTable.projectId, id),
+        eq(homologacaoProcessosTable.pagamentoStatus, "aguardando_confirmacao"),
+      )).returning({ projectId: homologacaoProcessosTable.projectId });
+      if (!reviewed) {
+        res.status(409).json({ message: "Este pagamento já foi revisado." });
+        return;
+      }
+
+      const targetStage = confirming ? "concluido" : "pendencias";
+      await moveHomologacaoStage(id, targetStage, {
+        type: "technician",
+        label: req.technician!.name,
+      });
+      await db.update(projectsTable).set(confirming
+        ? {
+            stage: "concluido",
+            subStage: defaultSubStage("concluido"),
+            statusStep: 7,
+            completionPercent: 100,
+            dataDeFechamento: now.toISOString().slice(0, 10),
+          }
+        : { stage: "pendencias" })
+        .where(eq(projectsTable.id, id));
+
+      res.json({
+        ok: true,
+        pagamentoStatus: confirming ? "confirmado" : "contestado",
+        stage: targetStage,
+      });
+    } catch (err) {
+      req.log.error({ err, projectId: id }, "Failed to review homologacao payment");
+      res.status(500).json({ message: "Não foi possível atualizar a revisão do pagamento" });
+    }
+  },
+);
 
 // ─── Kanban ───────────────────────────────────────────────────────────────────
 

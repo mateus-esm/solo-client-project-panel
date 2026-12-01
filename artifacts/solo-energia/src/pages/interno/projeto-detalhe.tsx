@@ -13,7 +13,7 @@ import { NotificarWhatsApp } from "@/components/notificar-whatsapp";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Switch } from "@/components/ui/switch";
+import { HomologacaoPaymentPanel } from "@/components/homologacao-payment-panel";
 import {
   Select,
   SelectContent,
@@ -77,6 +77,7 @@ function HomologacaoAssignment({ project, invalidateKey }: { project: InternalPr
     mutationFn: (body: Record<string, unknown>) => api.patch(`/internal/projects/${project.id}`, body),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: invalidateKey });
+      queryClient.invalidateQueries({ queryKey: ["internal-homologacao-payment", project.id] });
       toast({ title: "Homologação atualizada" });
     },
     onError: (err: Error) => toast({ title: "Erro", description: err.message, variant: "destructive" }),
@@ -95,6 +96,7 @@ function HomologacaoAssignment({ project, invalidateKey }: { project: InternalPr
       setShowAcceptanceMessage(true);
       queryClient.invalidateQueries({ queryKey: contractKey });
       queryClient.invalidateQueries({ queryKey: invalidateKey });
+      queryClient.invalidateQueries({ queryKey: ["internal-homologacao-payment", project.id] });
       queryClient.invalidateQueries({ queryKey: ["whatsapp-contexto", project.id] });
       toast({ title: "Contrato preparado", description: "Revise a mensagem e envie para o grupo de homologação." });
     },
@@ -125,13 +127,6 @@ function HomologacaoAssignment({ project, invalidateKey }: { project: InternalPr
             A atribuição define o acesso deste projeto no portal do técnico.
           </p>
         </div>
-        <div className="flex items-center justify-between bg-background/50 rounded-xl px-4 py-3 self-end">
-          <Label className="mb-0 text-sm">Serviço pago</Label>
-          <Switch
-            checked={project.homologacaoPago}
-            onCheckedChange={(v) => patch.mutate({ homologacaoPago: v })}
-          />
-        </div>
         <div>
           <Label className="text-xs text-muted-foreground">Valor do serviço (R$)</Label>
           <Input type="number" value={valor} onChange={(e) => setValor(e.target.value)}
@@ -148,6 +143,9 @@ function HomologacaoAssignment({ project, invalidateKey }: { project: InternalPr
             onBlur={() => patch.mutate({ homologacaoPix: pix || null })} className="mt-1" />
         </div>
       </div>
+      {project.homologacaoTechnicianId != null && (
+        <HomologacaoPaymentPanel projectId={project.id} invalidateKey={invalidateKey} />
+      )}
       <div className="mt-5 border-t border-white/5 pt-4">
         {contractData?.contract && (
           <details className="mb-4 text-xs text-muted-foreground">

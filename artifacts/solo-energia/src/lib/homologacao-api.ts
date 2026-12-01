@@ -150,14 +150,23 @@ export interface DashboardData {
 }
 
 export interface FinanceiroData {
+  period?: "all" | "week" | "month" | "custom";
   totals: { recebido: number; aReceber: number; total: number };
   projects: {
     id: number;
     clientName: string;
     stage: string;
-    valor: number | null;
+    valor: number;
+    valorBase: number | null;
+    extras: Array<{ id: number; tipo: string; data: string; valor: number; status: string }>;
     pago: boolean;
     formaPagamento: string | null;
+    previsaoPagamento: string | null;
+    pagamentoStatus: string;
+    pagamentoContestacao: string | null;
+    comprovanteUrl: string | null;
+    comprovanteFilename: string | null;
+    dataPagamento: string | null;
   }[];
 }
 
@@ -192,6 +201,20 @@ export async function homologacaoPost<T>(path: string): Promise<T> {
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
     throw new Error((err as any).message ?? "Erro ao executar ação");
+  }
+  return res.json();
+}
+
+export async function homologacaoPostJson<T>(path: string, body: unknown): Promise<T> {
+  const res = await fetch(`/api${path}`, {
+    method: "POST",
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error((err as any).message ?? "Erro ao enviar");
   }
   return res.json();
 }

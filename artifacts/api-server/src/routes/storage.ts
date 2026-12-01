@@ -210,6 +210,20 @@ router.get("/storage/objects/*path", async (req: Request, res: Response) => {
             )
             .limit(1);
           let projectId: number | null = nf?.projectId ?? null;
+          let paymentReceiptAuthorized = false;
+          if (!projectId) {
+            const [paymentReceipt] = await db
+              .select({ projectId: homologacaoProcessosTable.projectId })
+              .from(homologacaoProcessosTable)
+              .innerJoin(projectsTable, eq(homologacaoProcessosTable.projectId, projectsTable.id))
+              .where(and(
+                eq(homologacaoProcessosTable.comprovanteObjectPath, objectPath),
+                eq(projectsTable.homologacaoTechnicianId, tech.technicianId),
+              ))
+              .limit(1);
+            projectId = paymentReceipt?.projectId ?? null;
+            paymentReceiptAuthorized = Boolean(paymentReceipt);
+          }
           if (!projectId) {
             const [doc] = await db
               .select({ projectId: documentsTable.projectId })
@@ -280,6 +294,7 @@ router.get("/storage/objects/*path", async (req: Request, res: Response) => {
               .limit(1);
             if (latestContract?.status === "signed") authorized = true;
           }
+          if (paymentReceiptAuthorized) authorized = true;
         }
       }
     }

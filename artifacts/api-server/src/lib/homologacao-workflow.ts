@@ -169,6 +169,50 @@ async function notifyApprovalManager(projectId: number): Promise<void> {
   }
 }
 
+async function notifyPaymentManager(projectId: number): Promise<void> {
+  const [[project], [paymentProcess]] = await Promise.all([
+    db.select({ clientName: projectsTable.clientName })
+      .from(projectsTable).where(eq(projectsTable.id, projectId)).limit(1),
+    db.select({ sentAt: homologacaoProcessosTable.pagamentoAvisoEnviadoAt })
+      .from(homologacaoProcessosTable)
+      .where(eq(homologacaoProcessosTable.projectId, projectId)).limit(1),
+  ]);
+  if (!project || paymentProcess?.sentAt) return;
+
+  const recipients = (process.env.WHATSAPP_ADMIN_PHONES ?? "")
+    .split(",")
+    .map((entry) => entry.trim().split(":")[0]?.replace(/\D/g, "") ?? "")
+    .filter((phone) => /^55\d{10,11}$/.test(phone));
+  if (recipients.length === 0) return;
+
+  const body = [
+    "Pagamento de homologação liberado",
+    `Projeto: ${project.clientName} (#${projectId})`,
+    "A ativação foi registrada. Registre o pagamento e anexe o comprovante no painel interno.",
+  ].join("\n");
+  const results = await Promise.all(recipients.map(async (phone) => {
+    const result = await sendText(phone, body);
+    await db.insert(whatsappSendsTable).values({
+      projectId,
+      templateCode: "HML-PAYMENT-RELEASED",
+      targetType: "privado",
+      targetKind: "homologacao",
+      targetJid: phone,
+      targetLabel: "Gestor ERP",
+      body,
+      status: result.ok ? "enviado" : "falhou",
+      error: result.ok ? null : result.error,
+      sentBy: "system",
+    });
+    return result.ok;
+  }));
+  if (results.some(Boolean)) {
+    await db.update(homologacaoProcessosTable)
+      .set({ pagamentoAvisoEnviadoAt: new Date() })
+      .where(eq(homologacaoProcessosTable.projectId, projectId));
+  }
+}
+
 export async function moveHomologacaoStage(
   projectId: number,
   requestedStage: HomologacaoKanbanStage,
@@ -212,6 +256,7 @@ export async function moveHomologacaoStage(
     createdAt: now,
   });
   if (nextStage === "aprovacao") await notifyApprovalManager(projectId);
+  if (nextStage === "pagamento") await notifyPaymentManager(projectId);
   return updated;
 }
 

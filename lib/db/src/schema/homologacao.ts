@@ -1,4 +1,4 @@
-import { pgTable, serial, text, integer, timestamp, boolean, jsonb, index } from "drizzle-orm/pg-core";
+import { pgTable, serial, text, integer, real, timestamp, boolean, jsonb, index } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod/v4";
 
@@ -75,6 +75,13 @@ export const homologacaoProcessosTable = pgTable("homologacao_processos", {
   dataAtivacao: text("data_ativacao"),
   montagemConcluidaAt: timestamp("montagem_concluida_at"),
   pagamentoLiberadoAt: timestamp("pagamento_liberado_at"),
+  pagamentoAvisoEnviadoAt: timestamp("pagamento_aviso_enviado_at"),
+  pagamentoStatus: text("pagamento_status").notNull().default("pendente"),
+  comprovanteObjectPath: text("comprovante_object_path"),
+  comprovanteFilename: text("comprovante_filename"),
+  pagamentoEfetivadoAt: timestamp("pagamento_efetivado_at"),
+  pagamentoConfirmadoAt: timestamp("pagamento_confirmado_at"),
+  pagamentoContestacao: text("pagamento_contestacao"),
   aprovacaoAvisoEnviadoAt: timestamp("aprovacao_aviso_enviado_at"),
   artPaga: boolean("art_paga").notNull().default(false),
   artNfUrl: text("art_nf_url"),
@@ -94,6 +101,24 @@ export const insertHomologacaoProcessoSchema = createInsertSchema(
 ).omit({ id: true, createdAt: true, updatedAt: true });
 export type InsertHomologacaoProcesso = z.infer<typeof insertHomologacaoProcessoSchema>;
 export type HomologacaoProcesso = typeof homologacaoProcessosTable.$inferSelect;
+
+export const homologacaoExtraServicesTable = pgTable("homologacao_extra_services", {
+  id: serial("id").primaryKey(),
+  projectId: integer("project_id").notNull(),
+  type: text("type").notNull(),
+  serviceDate: text("service_date").notNull(),
+  amount: real("amount").notNull(),
+  status: text("status").notNull().default("pendente"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (table) => [
+  index("IDX_homologacao_extra_services_project").on(table.projectId, table.createdAt),
+]);
+
+export const insertHomologacaoExtraServiceSchema = createInsertSchema(
+  homologacaoExtraServicesTable,
+).omit({ id: true, createdAt: true });
+export type InsertHomologacaoExtraService = z.infer<typeof insertHomologacaoExtraServiceSchema>;
+export type HomologacaoExtraService = typeof homologacaoExtraServicesTable.$inferSelect;
 
 export const homologacaoStageHistoryTable = pgTable("homologacao_stage_history", {
   id: serial("id").primaryKey(),
