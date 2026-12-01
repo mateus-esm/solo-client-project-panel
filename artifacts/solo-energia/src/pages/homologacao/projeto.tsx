@@ -15,10 +15,12 @@ import {
 } from "lucide-react";
 import { HomologacaoLayout } from "@/components/homologacao-layout";
 import { ProcessoFicha } from "@/components/processo-ficha";
+import { HomologacaoPlantSheet } from "@/components/homologacao-plant-sheet";
 import { useToast } from "@/hooks/use-toast";
 import { trackEvent } from "@/lib/analytics";
 import { formatBRL, type InternalProject } from "@/lib/internal-api";
 import { isHomologacaoWorkflowDocumentName } from "@workspace/db/homologacao-workflow";
+import type { HomologacaoPlant } from "@/lib/homologacao-api";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -45,6 +47,7 @@ interface Service {
 
 interface ProjectDetail {
   project: InternalProject;
+  plant: HomologacaoPlant | null;
   checklist: Array<{ id: number }>;
   documents: Document[];
   services: Service[];
@@ -565,7 +568,7 @@ export default function HomologacaoProjetoPage() {
     );
   }
 
-  const { project, documents, services, clientIntake, contract, contractAccepted } = data;
+  const { project, plant, documents, services, clientIntake, contract, contractAccepted } = data;
   const deadline =
     project.estimatedActivation ??
     (project as any).dataConclusaoPrevista ??
@@ -671,6 +674,12 @@ export default function HomologacaoProjetoPage() {
       <div className="mb-5">
         <ClientIntakePanel intake={clientIntake} />
       </div>
+
+      <HomologacaoPlantSheet
+        projectId={project.id}
+        plant={plant}
+        onUpdated={invalidate}
+      />
 
       {/* Documents */}
       <div className="mb-5">

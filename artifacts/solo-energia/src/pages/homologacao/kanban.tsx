@@ -93,7 +93,21 @@ export default function HomologacaoKanbanPage() {
                             <span className="inline-flex max-w-full truncate text-[11px] bg-primary/10 text-primary px-2 py-1 rounded-full mt-2">
                               Macroetapa: {PIPELINE_STAGE_LABELS[p.stage] ?? p.stage}
                            </span>
-                                              </Link>
+                           <p className="mt-2 line-clamp-2 text-[11px] leading-snug text-muted-foreground" data-testid={`text-plant-summary-${p.id}`}>
+                             {p.plant
+                               ? [
+                                   p.plant.moduloQuantidade
+                                     ? `${p.plant.moduloQuantidade} módulos ${p.plant.moduloFabricante ?? ""}`.trim()
+                                     : null,
+                                   p.plant.inversorQuantidade
+                                     ? `${p.plant.inversorQuantidade} inversores ${p.plant.inversorFabricante ?? ""}`.trim()
+                                     : null,
+                                   p.plant.isExpansao ? "Expansão" : null,
+                                   p.plant.disjuntor ? `Disjuntor: ${p.plant.disjuntor}` : null,
+                                 ].filter(Boolean).join(" · ") || "Ficha da usina cadastrada"
+                               : "Ficha da usina pendente"}
+                           </p>
+                       </Link>
                       <div className="mt-3 border-t border-white/5 pt-2">
                         {p.stageChecklist?.length > 0 ? (
                           <ul className="space-y-1.5">

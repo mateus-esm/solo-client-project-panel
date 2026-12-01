@@ -1,6 +1,7 @@
 import { Router, type IRouter, type Request, type Response } from "express";
 import { Readable } from "stream";
 import { ObjectStorageService, ObjectNotFoundError } from "../lib/objectStorage";
+import { isAssignedHomologacaoPlantFile } from "../lib/homologacao-plant";
 import { resolveSession } from "../lib/auth";
 import { resolveAdminSession } from "../lib/adminAuth";
 import { resolveInstallerSession, INSTALLER_COOKIE } from "../lib/installerAuth";
@@ -19,6 +20,7 @@ import {
   homologacaoProcessosTable,
   projectsTable,
   homologacaoProjectContractsTable,
+  plantsTable,
 } from "@workspace/db/schema";
 import { eq, or, and, desc } from "drizzle-orm";
 
@@ -205,6 +207,46 @@ router.get("/storage/objects/*path", async (req: Request, res: Response) => {
               )
               .limit(1);
             projectId = doc?.projectId ?? null;
+          }
+          if (!authorized) {
+            const [plantFile] = await db
+              .select({
+                projectId: plantsTable.projectId,
+                assignedTechnicianId: projectsTable.homologacaoTechnicianId,
+                fotoPadraoObjectPath: plantsTable.fotoPadraoObjectPath,
+                fotoQuadroCasaObjectPath: plantsTable.fotoQuadroCasaObjectPath,
+                fichaHomologacaoAnteriorObjectPath: plantsTable.fichaHomologacaoAnteriorObjectPath,
+                propostaAnteriorObjectPath: plantsTable.propostaAnteriorObjectPath,
+                listaMateriaisObjectPath: plantsTable.listaMateriaisObjectPath,
+              })
+              .from(plantsTable)
+              .innerJoin(projectsTable, eq(plantsTable.projectId, projectsTable.id))
+              .where(and(
+                eq(projectsTable.homologacaoTechnicianId, tech.technicianId),
+                or(
+                  eq(plantsTable.fotoPadraoObjectPath, objectPath),
+                  eq(plantsTable.fotoQuadroCasaObjectPath, objectPath),
+                  eq(plantsTable.fichaHomologacaoAnteriorObjectPath, objectPath),
+                  eq(plantsTable.propostaAnteriorObjectPath, objectPath),
+                  eq(plantsTable.listaMateriaisObjectPath, objectPath),
+                ),
+              ))
+              .limit(1);
+            if (plantFile && isAssignedHomologacaoPlantFile({
+              assignedTechnicianId: plantFile.assignedTechnicianId,
+              sessionTechnicianId: tech.technicianId,
+              requestedObjectPath: objectPath,
+              storedObjectPaths: [
+                plantFile.fotoPadraoObjectPath,
+                plantFile.fotoQuadroCasaObjectPath,
+                plantFile.fichaHomologacaoAnteriorObjectPath,
+                plantFile.propostaAnteriorObjectPath,
+                plantFile.listaMateriaisObjectPath,
+              ],
+            })) {
+              projectId = plantFile.projectId;
+              authorized = true;
+            }
           }
           if (projectId) {
             const [latestContract] = await db

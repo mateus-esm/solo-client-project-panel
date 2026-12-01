@@ -697,6 +697,17 @@ export interface Plant {
   inversorPotenciaKw: number | null;
   inversorQuantidade: number | null;
   tipoEstrutura: string | null;
+  disjuntor: string | null;
+  padraoEntradaEnel: string | null;
+  distanciaAtePadraoM: number | null;
+  fotoPadraoObjectPath: string | null;
+  fotoQuadroCasaObjectPath: string | null;
+  observacoesTecnicasFechamento: string | null;
+  isExpansao: boolean;
+  equipamentosExistentes: string | null;
+  fichaHomologacaoAnteriorObjectPath: string | null;
+  propostaAnteriorObjectPath: string | null;
+  listaMateriaisObjectPath: string | null;
   tipoMonitoramento: string | null;
   monitoramentoUrl: string | null;
   monitoramentoLoginSolo: string | null;

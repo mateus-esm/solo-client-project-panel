@@ -20,6 +20,7 @@ import {
   clientIntakeSubmissionsTable,
   servicesTable,
   projectChecklistItemsTable,
+  plantsTable,
 } from "@workspace/db/schema";
 import { eq, and, asc, desc, inArray, sql } from "drizzle-orm";
 import { z } from "zod/v4";
@@ -34,6 +35,10 @@ import {
   type AuthenticatedRequest,
 } from "../lib/homologacaoAuth";
 import { ensureClientIntakeDocuments } from "../lib/client-intake";
+import {
+  HOMOLOGACAO_TECHNICIAN_PLANT_UPLOAD_FIELDS,
+  toSafeHomologacaoPlant,
+} from "../lib/homologacao-plant";
 import {
   getProjectLocalDate,
   getProjectTimeZone,
@@ -180,6 +185,41 @@ async function requireHomologacaoProject(id: number, technicianId: number) {
   return project;
 }
 
+async function getSafeHomologacaoPlant(projectId: number) {
+  const [plant] = await db.select({
+    id: plantsTable.id,
+    projectId: plantsTable.projectId,
+    name: plantsTable.name,
+    tipoUsina: plantsTable.tipoUsina,
+    concessionaria: plantsTable.concessionaria,
+    enderecoInstalacao: plantsTable.enderecoInstalacao,
+    city: plantsTable.city,
+    state: plantsTable.state,
+    potenciaInstaladaKwp: plantsTable.potenciaInstaladaKwp,
+    moduloFabricante: plantsTable.moduloFabricante,
+    moduloPotenciaW: plantsTable.moduloPotenciaW,
+    moduloQuantidade: plantsTable.moduloQuantidade,
+    inversorFabricante: plantsTable.inversorFabricante,
+    inversorPotenciaKw: plantsTable.inversorPotenciaKw,
+    inversorQuantidade: plantsTable.inversorQuantidade,
+    tipoEstrutura: plantsTable.tipoEstrutura,
+    disjuntor: plantsTable.disjuntor,
+    padraoEntradaEnel: plantsTable.padraoEntradaEnel,
+    distanciaAtePadraoM: plantsTable.distanciaAtePadraoM,
+    fotoPadraoObjectPath: plantsTable.fotoPadraoObjectPath,
+    fotoQuadroCasaObjectPath: plantsTable.fotoQuadroCasaObjectPath,
+    observacoesTecnicasFechamento: plantsTable.observacoesTecnicasFechamento,
+    isExpansao: plantsTable.isExpansao,
+    equipamentosExistentes: plantsTable.equipamentosExistentes,
+    fichaHomologacaoAnteriorObjectPath: plantsTable.fichaHomologacaoAnteriorObjectPath,
+    propostaAnteriorObjectPath: plantsTable.propostaAnteriorObjectPath,
+    listaMateriaisObjectPath: plantsTable.listaMateriaisObjectPath,
+  }).from(plantsTable)
+    .where(eq(plantsTable.projectId, projectId))
+    .limit(1);
+  return toSafeHomologacaoPlant(plant);
+}
+
 // ─── Ficha do processo (helpers) ──────────────────────────────────────────────
 
 const kanbanStageSchema = z.enum(HOMOLOGACAO_KANBAN_STAGES);
@@ -206,6 +246,11 @@ const processoPatchSchema = z.object({
 const technicianProcessPatchSchema = processoPatchSchema.omit({
   montagemConcluidaAt: true,
   pagamentoLiberadoAt: true,
+}).strict();
+const technicianPlantPatchSchema = z.object({
+  disjuntor: z.string().max(500).nullable().optional(),
+  padraoEntradaEnel: z.string().max(500).nullable().optional(),
+  distanciaAtePadraoM: z.coerce.number().min(0).max(100_000).nullable().optional(),
 }).strict();
 
 async function ensureHomologacaoWorkflowDocumentSlots(projectId: number): Promise<void> {
@@ -583,9 +628,45 @@ router.get("/homologacao/kanban", requireHomologacao, async (req: AuthenticatedR
     const ids = projects.map((p) => p.id);
     await Promise.all(ids.map((id) => getOrCreateProcesso(id)));
     const workflowByProject = await getHomologacaoWorkflowViews(ids);
+    const plants = ids.length
+      ? await db.select({
+          id: plantsTable.id,
+          projectId: plantsTable.projectId,
+          name: plantsTable.name,
+          tipoUsina: plantsTable.tipoUsina,
+          concessionaria: plantsTable.concessionaria,
+          enderecoInstalacao: plantsTable.enderecoInstalacao,
+          city: plantsTable.city,
+          state: plantsTable.state,
+          potenciaInstaladaKwp: plantsTable.potenciaInstaladaKwp,
+          moduloFabricante: plantsTable.moduloFabricante,
+          moduloPotenciaW: plantsTable.moduloPotenciaW,
+          moduloQuantidade: plantsTable.moduloQuantidade,
+          inversorFabricante: plantsTable.inversorFabricante,
+          inversorPotenciaKw: plantsTable.inversorPotenciaKw,
+          inversorQuantidade: plantsTable.inversorQuantidade,
+          tipoEstrutura: plantsTable.tipoEstrutura,
+          disjuntor: plantsTable.disjuntor,
+          padraoEntradaEnel: plantsTable.padraoEntradaEnel,
+          distanciaAtePadraoM: plantsTable.distanciaAtePadraoM,
+          fotoPadraoObjectPath: plantsTable.fotoPadraoObjectPath,
+          fotoQuadroCasaObjectPath: plantsTable.fotoQuadroCasaObjectPath,
+          observacoesTecnicasFechamento: plantsTable.observacoesTecnicasFechamento,
+          isExpansao: plantsTable.isExpansao,
+          equipamentosExistentes: plantsTable.equipamentosExistentes,
+          fichaHomologacaoAnteriorObjectPath: plantsTable.fichaHomologacaoAnteriorObjectPath,
+          propostaAnteriorObjectPath: plantsTable.propostaAnteriorObjectPath,
+          listaMateriaisObjectPath: plantsTable.listaMateriaisObjectPath,
+        }).from(plantsTable).where(inArray(plantsTable.projectId, ids))
+      : [];
+    const plantByProject = new Map(plants.map((plant) => [
+      plant.projectId,
+      toSafeHomologacaoPlant(plant),
+    ]));
     res.json(
       projects.map((p) => ({
         ...p,
+        plant: plantByProject.get(p.id) ?? null,
         kanbanStage: workflowByProject.get(p.id)?.kanbanStage ?? "projeto_eletrico",
         previousKanbanStage: workflowByProject.get(p.id)?.previousKanbanStage ?? null,
         datasPrevistas: workflowByProject.get(p.id)?.datasPrevistas ?? {},
@@ -827,6 +908,88 @@ router.post(
   },
 );
 
+router.patch("/homologacao/projects/:id/plant", requireHomologacao, async (req: AuthenticatedRequest, res) => {
+  try {
+    const projectId = Number(req.params.id);
+    if (!Number.isInteger(projectId)) {
+      res.status(400).json({ message: "ID inválido" });
+      return;
+    }
+    const parsed = technicianPlantPatchSchema.safeParse(req.body);
+    if (!parsed.success || Object.keys(parsed.data ?? {}).length === 0) {
+      res.status(400).json({ message: "Dados técnicos inválidos", errors: parsed.success ? undefined : parsed.error.issues });
+      return;
+    }
+    const project = await requireHomologacaoProject(projectId, req.technician!.id);
+    if (!project) {
+      res.status(404).json({ message: "Projeto não encontrado" });
+      return;
+    }
+    await db.insert(plantsTable)
+      .values({ projectId, clientId: project.clientId, ...parsed.data })
+      .onConflictDoUpdate({
+        target: plantsTable.projectId,
+        set: { ...parsed.data, updatedAt: new Date() },
+      });
+    res.json({ plant: await getSafeHomologacaoPlant(projectId) });
+  } catch (err) {
+    req.log.error({ err }, "Failed to update technician plant details");
+    res.status(500).json({ message: "Não foi possível salvar os dados técnicos." });
+  }
+});
+
+router.post(
+  "/homologacao/projects/:id/plant/files/:field",
+  requireHomologacao,
+  uploadSingle,
+  async (req: AuthenticatedRequest, res) => {
+    try {
+      const projectId = Number(req.params.id);
+      const field = req.params.field as keyof typeof HOMOLOGACAO_TECHNICIAN_PLANT_UPLOAD_FIELDS;
+      const column = HOMOLOGACAO_TECHNICIAN_PLANT_UPLOAD_FIELDS[field];
+      if (!Number.isInteger(projectId) || !column) {
+        res.status(400).json({ message: "Campo de foto inválido" });
+        return;
+      }
+      const project = await requireHomologacaoProject(projectId, req.technician!.id);
+      if (!project) {
+        res.status(404).json({ message: "Projeto não encontrado" });
+        return;
+      }
+      if (!req.file) {
+        res.status(400).json({ message: "Arquivo não enviado" });
+        return;
+      }
+      if (!ALLOWED_CONTENT_TYPES.includes(req.file.mimetype) || req.file.mimetype === "application/pdf") {
+        res.status(400).json({ message: "Envie uma foto JPG ou PNG." });
+        return;
+      }
+      const uploadURL = await objectStorage.getObjectEntityUploadURL();
+      const objectPath = objectStorage.normalizeObjectEntityPath(uploadURL);
+      const uploadResponse = await fetch(uploadURL, {
+        method: "PUT",
+        body: req.file.buffer,
+        headers: { "Content-Type": req.file.mimetype },
+      });
+      if (!uploadResponse.ok) {
+        req.log.error({ status: uploadResponse.status }, "Homologation plant photo upload failed");
+        res.status(502).json({ message: "Falha ao enviar para o armazenamento" });
+        return;
+      }
+      await db.insert(plantsTable)
+        .values({ projectId, clientId: project.clientId, [column]: objectPath })
+        .onConflictDoUpdate({
+          target: plantsTable.projectId,
+          set: { [column]: objectPath, updatedAt: new Date() },
+        });
+      res.json({ plant: await getSafeHomologacaoPlant(projectId) });
+    } catch (err) {
+      req.log.error({ err }, "Failed to upload technician plant photo");
+      res.status(500).json({ message: "Não foi possível enviar a foto." });
+    }
+  },
+);
+
 // ─── Projects ─────────────────────────────────────────────────────────────────
 
 router.get("/homologacao/projects", requireHomologacao, async (req: AuthenticatedRequest, res) => {
@@ -883,7 +1046,7 @@ router.get("/homologacao/projects/:id", requireHomologacao, async (req, res) => 
       .orderBy(desc(homologacaoProjectContractsTable.id))
       .limit(1);
     const contractAccepted = contract?.status === "signed";
-    const [checklist, documents, services, [intake]] = await Promise.all([
+    const [checklist, documents, services, [intake], plant] = await Promise.all([
       db
         .select()
         .from(projectChecklistItemsTable)
@@ -919,6 +1082,7 @@ router.get("/homologacao/projects/:id", requireHomologacao, async (req, res) => 
         .from(clientIntakeSubmissionsTable)
         .where(eq(clientIntakeSubmissionsTable.projectId, id))
         .limit(1),
+      getSafeHomologacaoPlant(id),
     ]);
 
     // Ficha do cliente: lista fixa de campos, sem as senhas das unidades.
@@ -943,6 +1107,7 @@ router.get("/homologacao/projects/:id", requireHomologacao, async (req, res) => 
 
     res.json({
       project: toSafeProject(project),
+      plant,
       checklist,
       documents,
       services,

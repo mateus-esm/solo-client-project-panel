@@ -1,9 +1,10 @@
 import { useState, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { Sun, Pencil, ExternalLink, Plus } from "lucide-react";
+import { Sun, Pencil, ExternalLink, Plus, Download, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
 import { api, type Plant } from "@/lib/internal-api";
 
@@ -19,6 +20,9 @@ const FIELDS: [keyof Plant, string, "text" | "number" | "password"][] = [
   ["inversorPotenciaKw", "Inversor — potência (kW)", "number"],
   ["inversorQuantidade", "Inversor — quantidade", "number"],
   ["tipoEstrutura", "Tipo de estrutura", "text"],
+  ["disjuntor", "Disjuntor", "text"],
+  ["padraoEntradaEnel", "Padrão de entrada da Enel", "text"],
+  ["distanciaAtePadraoM", "Distância até o padrão (m)", "number"],
   ["tipoMonitoramento", "Tipo de monitoramento", "text"],
   ["monitoramentoUrl", "Link do monitoramento", "text"],
   ["monitoramentoLoginSolo", "Login Solo", "text"],
@@ -31,9 +35,18 @@ const FIELDS: [keyof Plant, string, "text" | "number" | "password"][] = [
 ];
 
 const STATUS_FIELDS: [keyof Plant, string][] = [
+  ["isExpansao", "Usina de expansão"],
   ["monitoramentoIntegradoSolo", "Monitoramento integrado ao Solo"],
   ["plantaCriadaNoMonitoramento", "Planta criada no monitoramento"],
   ["plantaCriadaNoSoloApp", "Planta criada no Solo App"],
+];
+
+const PLANT_FILES: Array<{ field: string; key: keyof Plant; label: string; accept: string }> = [
+  { field: "fotoPadrao", key: "fotoPadraoObjectPath", label: "Foto do padrão", accept: "image/jpeg,image/png" },
+  { field: "fotoQuadroCasa", key: "fotoQuadroCasaObjectPath", label: "Foto do quadro da casa", accept: "image/jpeg,image/png" },
+  { field: "fichaHomologacaoAnterior", key: "fichaHomologacaoAnteriorObjectPath", label: "Ficha da homologação anterior", accept: "application/pdf,image/jpeg,image/png" },
+  { field: "propostaAnterior", key: "propostaAnteriorObjectPath", label: "Proposta fechada anteriormente", accept: "application/pdf,image/jpeg,image/png" },
+  { field: "listaMateriais", key: "listaMateriaisObjectPath", label: "Lista de materiais", accept: "application/pdf,image/jpeg,image/png" },
 ];
 
 export function PlantCard({ projectId }: { projectId: number }) {
@@ -42,6 +55,7 @@ export function PlantCard({ projectId }: { projectId: number }) {
   const { toast } = useToast();
   const [editing, setEditing] = useState(false);
   const [form, setForm] = useState<Record<string, string>>({});
+  const [uploadingField, setUploadingField] = useState<string | null>(null);
 
   const { data: plant, isLoading } = useQuery<Plant | null>({
     queryKey,
@@ -55,6 +69,8 @@ export function PlantCard({ projectId }: { projectId: number }) {
       Object.fromEntries([
         ...FIELDS.map(([k]) => [k as string, String(p[k as string] ?? "")]),
         ...STATUS_FIELDS.map(([k]) => [k as string, String(Boolean(p[k as string]))]),
+        ["observacoesTecnicasFechamento", String(p.observacoesTecnicasFechamento ?? "")],
+        ["equipamentosExistentes", String(p.equipamentosExistentes ?? "")],
       ]),
     );
   }, [plant]);
@@ -67,6 +83,8 @@ export function PlantCard({ projectId }: { projectId: number }) {
         return [k, type === "number" ? Number(raw) : raw];
       }),
       ...STATUS_FIELDS.map(([k]) => [k, form[k as string] === "true"]),
+      ["observacoesTecnicasFechamento", form.observacoesTecnicasFechamento?.trim() || null],
+      ["equipamentosExistentes", form.equipamentosExistentes?.trim() || null],
     ]);
 
   const save = useMutation({
@@ -82,6 +100,35 @@ export function PlantCard({ projectId }: { projectId: number }) {
     onError: (err: Error) =>
       toast({ title: "Erro ao salvar usina", description: err.message, variant: "destructive" }),
   });
+
+  async function uploadPlantFile(field: string, file: File) {
+    if (!plant) {
+      toast({ title: "Salve a ficha antes de anexar arquivos", variant: "destructive" });
+      return;
+    }
+    setUploadingField(field);
+    try {
+      const formData = new FormData();
+      formData.append("file", file);
+      const response = await fetch(`/api/internal/plants/${plant.id}/files/${field}`, {
+        method: "POST",
+        credentials: "include",
+        body: formData,
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.message ?? "Não foi possível enviar o arquivo.");
+      await queryClient.invalidateQueries({ queryKey });
+      toast({ title: "Arquivo enviado" });
+    } catch (error) {
+      toast({
+        title: "Falha no envio",
+        description: error instanceof Error ? error.message : "Não foi possível enviar o arquivo.",
+        variant: "destructive",
+      });
+    } finally {
+      setUploadingField(null);
+    }
+  }
 
   if (isLoading) {
     return <div className="h-40 bg-card rounded-3xl border border-white/5 animate-pulse" />;
@@ -129,18 +176,41 @@ export function PlantCard({ projectId }: { projectId: number }) {
       </div>
 
       {editing ? (
-        <div className="grid md:grid-cols-3 gap-3">
-          {FIELDS.map(([key, label, type]) => (
-            <div key={key as string}>
-              <Label className="text-xs">{label}</Label>
-              <Input
-                type={type}
-                value={form[key as string] ?? ""}
-                onChange={(e) => setForm((f) => ({ ...f, [key as string]: e.target.value }))}
+        <div className="space-y-4">
+          <div className="grid md:grid-cols-3 gap-3">
+            {FIELDS.map(([key, label, type]) => (
+              <div key={key as string}>
+                <Label className="text-xs">{label}</Label>
+                <Input
+                  type={type}
+                  value={form[key as string] ?? ""}
+                  onChange={(e) => setForm((f) => ({ ...f, [key as string]: e.target.value }))}
+                  data-testid={`input-plant-${String(key)}`}
+                />
+              </div>
+            ))}
+          </div>
+          <div className="grid md:grid-cols-2 gap-3">
+            <div>
+              <Label className="text-xs">Observações técnicas do fechamento</Label>
+              <Textarea
+                rows={3}
+                value={form.observacoesTecnicasFechamento ?? ""}
+                onChange={(e) => setForm((f) => ({ ...f, observacoesTecnicasFechamento: e.target.value }))}
+                data-testid="input-plant-observacoes-tecnicas"
               />
             </div>
-          ))}
-          <div className="md:col-span-3 grid sm:grid-cols-3 gap-2 pt-2 border-t border-white/10">
+            <div>
+              <Label className="text-xs">Equipamentos existentes na usina</Label>
+              <Textarea
+                rows={3}
+                value={form.equipamentosExistentes ?? ""}
+                onChange={(e) => setForm((f) => ({ ...f, equipamentosExistentes: e.target.value }))}
+                data-testid="input-plant-equipamentos-existentes"
+              />
+            </div>
+          </div>
+          <div className="grid sm:grid-cols-3 gap-2 pt-2 border-t border-white/10">
             {STATUS_FIELDS.map(([key, label]) => (
               <label key={key as string} className="flex items-center gap-2 text-xs text-muted-foreground">
                 <input
@@ -148,9 +218,53 @@ export function PlantCard({ projectId }: { projectId: number }) {
                   checked={form[key as string] === "true"}
                   onChange={(e) => setForm((f) => ({ ...f, [key as string]: String(e.target.checked) }))}
                   className="accent-primary"
+                  data-testid={`checkbox-plant-${String(key)}`}
                 />
                 {label}
               </label>
+            ))}
+          </div>
+          <div className="grid gap-2 border-t border-white/10 pt-3 sm:grid-cols-2">
+            {!plant && (
+              <p className="text-xs text-muted-foreground sm:col-span-2">
+                Salve a ficha antes de anexar fotos ou documentos.
+              </p>
+            )}
+            {PLANT_FILES.map(({ field, key, label, accept }) => (
+              <div key={field} className="flex min-w-0 items-center justify-between gap-2 rounded-xl bg-background/50 px-3 py-2">
+                <div className="min-w-0">
+                  <p className="text-xs text-foreground">{label}</p>
+                  {plant?.[key] ? (
+                    <a
+                      className="text-xs text-primary hover:underline"
+                      href={`/api/storage${plant[key]}`}
+                      download
+                      data-testid={`link-download-plant-current-${field}`}
+                    >
+                      Baixar arquivo atual
+                    </a>
+                  ) : (
+                    <p className="text-xs text-muted-foreground">Nenhum arquivo anexado</p>
+                  )}
+                </div>
+                <label className="inline-flex min-h-9 shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-primary/25 px-2.5 text-xs text-primary hover:bg-primary/10">
+                  <Upload className="h-3.5 w-3.5" />
+                  {uploadingField === field ? "Enviando…" : "Enviar"}
+                  <input
+                    type="file"
+                    accept={accept}
+                    className="sr-only"
+                    disabled={uploadingField !== null || !plant}
+                    onChange={(event) => {
+                      const file = event.target.files?.[0];
+                      if (file) void uploadPlantFile(field, file);
+                      event.target.value = "";
+                    }}
+                    aria-label={`Enviar ${label}`}
+                    data-testid={`input-upload-plant-${field}`}
+                  />
+                </label>
+              </div>
             ))}
           </div>
         </div>
@@ -176,9 +290,37 @@ export function PlantCard({ projectId }: { projectId: number }) {
                 : null,
             )}
             {info("Estrutura", plant.tipoEstrutura)}
+            {info("Disjuntor", plant.disjuntor)}
+            {info("Padrão de entrada Enel", plant.padraoEntradaEnel)}
+            {info("Distância até o padrão", plant.distanciaAtePadraoM, " m")}
             {info("Monitoramento", plant.tipoMonitoramento)}
             {info("Consumo médio", plant.consumoMedioMensal, " kWh")}
             {info("Ativação", plant.dataAtivacao)}
+          </div>
+          {plant.observacoesTecnicasFechamento && (
+            <p className="mt-4 whitespace-pre-wrap text-sm text-muted-foreground">
+              <span className="font-medium text-foreground">Observações técnicas: </span>
+              {plant.observacoesTecnicasFechamento}
+            </p>
+          )}
+          {plant.isExpansao && plant.equipamentosExistentes && (
+            <p className="mt-3 whitespace-pre-wrap text-sm text-muted-foreground">
+              <span className="font-medium text-foreground">Equipamentos existentes: </span>
+              {plant.equipamentosExistentes}
+            </p>
+          )}
+          <div className="mt-4 flex flex-wrap gap-2">
+            {PLANT_FILES.map(({ field, key, label }) => plant[key] ? (
+              <a
+                key={field}
+                href={`/api/storage${plant[key]}`}
+                download
+                className="inline-flex items-center gap-1 rounded-lg border border-white/10 px-3 py-2 text-xs text-primary hover:bg-white/5"
+                data-testid={`link-download-plant-${field}`}
+              >
+                <Download className="h-3.5 w-3.5" /> {label}
+              </a>
+            ) : null)}
           </div>
            <div className="flex flex-wrap gap-2 mt-4">
              {STATUS_FIELDS.map(([key, label]) => (

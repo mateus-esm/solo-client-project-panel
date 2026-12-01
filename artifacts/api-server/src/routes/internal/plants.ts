@@ -5,14 +5,35 @@
  * POST  /internal/plants                      — cria
  * PATCH /internal/plants/:id                  — atualiza
  */
-import { Router, type IRouter } from "express";
+import { Router, type IRouter, type RequestHandler } from "express";
+import multer from "multer";
 import { db } from "@workspace/db";
 import { plantsTable, projectsTable } from "@workspace/db/schema";
 import { eq, asc } from "drizzle-orm";
 import { z } from "zod/v4";
 import { autoAdvanceHomologacao } from "../../lib/homologacao-workflow";
+import { ObjectStorageService } from "../../lib/objectStorage";
 
 const router: IRouter = Router();
+const objectStorage = new ObjectStorageService();
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
+const uploadSingle: RequestHandler = (req, res, next) => {
+  upload.single("file")(req, res, (err) => {
+    if (err) {
+      res.status(400).json({ message: "Arquivo inválido ou muito grande (máx. 10MB)" });
+      return;
+    }
+    next();
+  });
+};
+const ALLOWED_CONTENT_TYPES = ["application/pdf", "image/jpeg", "image/png"];
+const ADMIN_PLANT_FILE_FIELDS = {
+  fotoPadrao: "fotoPadraoObjectPath",
+  fotoQuadroCasa: "fotoQuadroCasaObjectPath",
+  fichaHomologacaoAnterior: "fichaHomologacaoAnteriorObjectPath",
+  propostaAnterior: "propostaAnteriorObjectPath",
+  listaMateriais: "listaMateriaisObjectPath",
+} as const;
 
 const nullableNum = z.coerce.number().nullish();
 const nullableInt = z.coerce.number().int().nullish();
@@ -41,6 +62,12 @@ const plantSchema = z.object({
   inversorPotenciaKw: nullableNum,
   inversorQuantidade: nullableInt,
   tipoEstrutura: z.string().nullish(),
+  disjuntor: z.string().nullish(),
+  padraoEntradaEnel: z.string().nullish(),
+  distanciaAtePadraoM: nullableNum,
+  observacoesTecnicasFechamento: z.string().nullish(),
+  isExpansao: z.boolean().optional(),
+  equipamentosExistentes: z.string().nullish(),
   tipoMonitoramento: z.string().nullish(),
   monitoramentoUrl: z.string().nullish(),
   monitoramentoLoginSolo: z.string().nullish(),
@@ -134,6 +161,58 @@ router.patch("/plants/:id", async (req, res) => {
   } catch (err) {
     req.log.error({ err }, "Failed to update plant");
     res.status(500).json({ message: "Internal server error" });
+  }
+});
+
+router.post("/plants/:id/files/:field", uploadSingle, async (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    const field = req.params.field as keyof typeof ADMIN_PLANT_FILE_FIELDS;
+    const column = ADMIN_PLANT_FILE_FIELDS[field];
+    if (!Number.isInteger(id) || !column) {
+      res.status(400).json({ message: "Campo de arquivo inválido" });
+      return;
+    }
+    const [existingPlant] = await db.select({ id: plantsTable.id })
+      .from(plantsTable)
+      .where(eq(plantsTable.id, id))
+      .limit(1);
+    if (!existingPlant) {
+      res.status(404).json({ message: "Usina não encontrada" });
+      return;
+    }
+    if (!req.file) {
+      res.status(400).json({ message: "Arquivo não enviado" });
+      return;
+    }
+    if (!ALLOWED_CONTENT_TYPES.includes(req.file.mimetype)) {
+      res.status(400).json({ message: "Tipo de arquivo não permitido. Use PDF, JPG ou PNG." });
+      return;
+    }
+    const uploadURL = await objectStorage.getObjectEntityUploadURL();
+    const objectPath = objectStorage.normalizeObjectEntityPath(uploadURL);
+    const response = await fetch(uploadURL, {
+      method: "PUT",
+      body: req.file.buffer,
+      headers: { "Content-Type": req.file.mimetype },
+    });
+    if (!response.ok) {
+      req.log.error({ status: response.status }, "Plant file upload failed");
+      res.status(502).json({ message: "Falha ao enviar para o armazenamento" });
+      return;
+    }
+    const [plant] = await db.update(plantsTable)
+      .set({ [column]: objectPath, updatedAt: new Date() })
+      .where(eq(plantsTable.id, id))
+      .returning({ id: plantsTable.id, objectPath: plantsTable[column] });
+    if (!plant) {
+      res.status(404).json({ message: "Usina não encontrada" });
+      return;
+    }
+    res.json(plant);
+  } catch (err) {
+    req.log.error({ err }, "Failed to upload plant file");
+    res.status(500).json({ message: "Não foi possível enviar o arquivo." });
   }
 });
 

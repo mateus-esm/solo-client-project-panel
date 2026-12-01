@@ -84,6 +84,37 @@ export interface KanbanProject {
   datasPrevistas: Record<string, string>;
   stageChecklist: HomologacaoChecklistItem[];
   artPaga: boolean;
+  plant: HomologacaoPlant | null;
+}
+
+export interface HomologacaoPlant {
+  id: number;
+  projectId: number;
+  name: string | null;
+  tipoUsina: string | null;
+  concessionaria: string | null;
+  enderecoInstalacao: string | null;
+  city: string | null;
+  state: string | null;
+  potenciaInstaladaKwp: number | null;
+  moduloFabricante: string | null;
+  moduloPotenciaW: number | null;
+  moduloQuantidade: number | null;
+  inversorFabricante: string | null;
+  inversorPotenciaKw: number | null;
+  inversorQuantidade: number | null;
+  tipoEstrutura: string | null;
+  disjuntor: string | null;
+  padraoEntradaEnel: string | null;
+  distanciaAtePadraoM: number | null;
+  fotoPadraoObjectPath: string | null;
+  fotoQuadroCasaObjectPath: string | null;
+  observacoesTecnicasFechamento: string | null;
+  isExpansao: boolean;
+  equipamentosExistentes: string | null;
+  fichaHomologacaoAnteriorObjectPath: string | null;
+  propostaAnteriorObjectPath: string | null;
+  listaMateriaisObjectPath: string | null;
 }
 
 export interface DashboardData {
