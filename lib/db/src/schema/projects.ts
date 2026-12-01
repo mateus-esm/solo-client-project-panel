@@ -1,4 +1,5 @@
 import { pgTable, serial, text, integer, real, timestamp, boolean, jsonb, uniqueIndex } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod/v4";
 
@@ -40,11 +41,11 @@ export type DocumentDisplayCategory = typeof DOCUMENT_DISPLAY_CATEGORIES[number]
 
 export const projectsTable = pgTable("projects", {
   id: serial("id").primaryKey(),
-  jestorId: text("jestor_id").unique(),
+  jestorId: text("jestor_id"),
   // Card do pipeline comercial que virou este projeto. Chave de idempotência do
   // handoff Vendas → Operação: o webhook faz retry e o mesmo negócio não pode
   // abrir dois projetos.
-  salesDealId: text("sales_deal_id").unique(),
+  salesDealId: text("sales_deal_id"),
   // Corpo cru do webhook, para auditoria e reprocessamento.
   salesPayload: jsonb("sales_payload").$type<Record<string, unknown>>(),
   // Identidade durável do cliente. clientName/clientEmail continuam preenchidos
@@ -107,7 +108,12 @@ export const projectsTable = pgTable("projects", {
   indicadoPor: text("indicado_por"),
   indicadoPorTelefone: text("indicado_por_telefone"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
-});
+}, (table) => [
+  uniqueIndex("projects_jestor_id_unique")
+    .on(table.jestorId)
+    .where(sql`${table.jestorId} IS NOT NULL`),
+  uniqueIndex("UQ_projects_sales_deal").on(table.salesDealId),
+]);
 
 export const insertProjectSchema = createInsertSchema(projectsTable).omit({ id: true, createdAt: true });
 export type InsertProject = z.infer<typeof insertProjectSchema>;
