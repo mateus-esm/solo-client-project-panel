@@ -32,12 +32,14 @@ import Fornecedores from "@/pages/interno/fornecedores";
 import FinanceiroGeral from "@/pages/interno/financeiro";
 import Templates from "@/pages/interno/templates";
 import Indicacoes from "@/pages/interno/indicacoes";
+import Concessionarias from "@/pages/interno/concessionarias";
 import HomologacaoLogin from "@/pages/homologacao/login";
 import HomologacaoDashboard from "@/pages/homologacao/dashboard";
 import HomologacaoProjects from "@/pages/homologacao/index";
 import HomologacaoProjeto from "@/pages/homologacao/projeto";
 import HomologacaoKanban from "@/pages/homologacao/kanban";
 import HomologacaoFinanceiro from "@/pages/homologacao/financeiro";
+import HomologacaoConcessionarias from "@/pages/homologacao/concessionarias";
 import { useHomologacaoAuth } from "@/hooks/use-homologacao-auth";
 
 const queryClient = new QueryClient({
@@ -185,6 +187,9 @@ function Router() {
       <Route path="/interno/usinas">
         {() => <AdminGuard><Usinas /></AdminGuard>}
       </Route>
+      <Route path="/interno/concessionarias">
+        {() => <AdminGuard><Concessionarias /></AdminGuard>}
+      </Route>
       <Route path="/interno/estoque">
         {() => <AdminGuard><Estoque /></AdminGuard>}
       </Route>
@@ -217,6 +222,9 @@ function Router() {
       </Route>
       <Route path="/homologacao/financeiro">
         {() => <HomologacaoGuard><HomologacaoFinanceiro /></HomologacaoGuard>}
+      </Route>
+      <Route path="/homologacao/concessionarias">
+        {() => <HomologacaoGuard><HomologacaoConcessionarias /></HomologacaoGuard>}
       </Route>
       <Route path="/homologacao/projetos/:id">
         {() => <HomologacaoGuard><HomologacaoProjeto /></HomologacaoGuard>}

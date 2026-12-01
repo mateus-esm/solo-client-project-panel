@@ -8,11 +8,13 @@
 import { Router, type IRouter, type RequestHandler } from "express";
 import multer from "multer";
 import { db } from "@workspace/db";
-import { plantsTable, projectsTable } from "@workspace/db/schema";
-import { eq, asc } from "drizzle-orm";
+import { plantsTable, projectsTable, concessionariasTable } from "@workspace/db/schema";
+import { eq, asc, and, sql } from "drizzle-orm";
 import { z } from "zod/v4";
 import { autoAdvanceHomologacao } from "../../lib/homologacao-workflow";
 import { ObjectStorageService } from "../../lib/objectStorage";
+import { matchConcessionaria } from "../../lib/concessionarias";
+import { fillConcessionariaTrackingLink } from "../../lib/concessionaria-sync";
 
 const router: IRouter = Router();
 const objectStorage = new ObjectStorageService();
@@ -45,6 +47,7 @@ const plantSchema = z.object({
   tipoUsina: z.string().nullish(),
   status: z.string().nullish(),
   concessionaria: z.string().nullish(),
+  concessionariaId: z.coerce.number().int().positive().nullish(),
   enderecoInstalacao: z.string().nullish(),
   city: z.string().nullish(),
   state: z.string().nullish(),
@@ -80,6 +83,25 @@ const plantSchema = z.object({
   driveUrl: z.string().nullish(),
   observacoes: z.string().nullish(),
 });
+
+async function resolveConcessionariaId(input: {
+  concessionariaId?: number | null;
+  concessionaria?: string | null;
+  state?: string | null;
+}) {
+  if (input.concessionariaId !== undefined) return input.concessionariaId;
+  const name = input.concessionaria?.trim();
+  if (!name) return null;
+  const candidates = await db.select({
+    id: concessionariasTable.id,
+    name: concessionariasTable.name,
+    state: concessionariasTable.state,
+  }).from(concessionariasTable)
+    .where(sql`lower(trim(${concessionariasTable.name})) = lower(trim(${name}))`)
+    .orderBy(asc(concessionariasTable.id));
+  const match = matchConcessionaria(candidates, input.concessionaria, input.state);
+  return match?.id ?? null;
+}
 
 router.get("/plants", async (req, res) => {
   try {
@@ -130,8 +152,12 @@ router.post("/plants", async (req, res) => {
         if (proj?.clientId) parsed.data.clientId = proj.clientId;
       }
     }
+    parsed.data.concessionariaId = await resolveConcessionariaId(parsed.data);
     const [plant] = await db.insert(plantsTable).values(parsed.data).returning();
-    if (plant.projectId != null) await autoAdvanceHomologacao(plant.projectId);
+    if (plant.projectId != null) {
+      await autoAdvanceHomologacao(plant.projectId);
+      await fillConcessionariaTrackingLink(plant.projectId);
+    }
     res.status(201).json(plant);
   } catch (err) {
     req.log.error({ err }, "Failed to create plant");
@@ -147,16 +173,37 @@ router.patch("/plants/:id", async (req, res) => {
       res.status(400).json({ message: "Dados inválidos", errors: parsed.error.issues });
       return;
     }
+    let concessionariaId = parsed.data.concessionariaId;
+    if (concessionariaId === undefined
+      && (parsed.data.concessionaria !== undefined || parsed.data.state !== undefined)) {
+      const [existing] = await db.select({
+        concessionaria: plantsTable.concessionaria,
+        state: plantsTable.state,
+      }).from(plantsTable).where(eq(plantsTable.id, id)).limit(1);
+      concessionariaId = await resolveConcessionariaId({
+        concessionaria: parsed.data.concessionaria !== undefined
+          ? parsed.data.concessionaria
+          : existing?.concessionaria,
+        state: parsed.data.state !== undefined ? parsed.data.state : existing?.state,
+      });
+    }
     const [plant] = await db
       .update(plantsTable)
-      .set({ ...parsed.data, updatedAt: new Date() })
+      .set({
+        ...parsed.data,
+        ...(concessionariaId !== undefined ? { concessionariaId } : {}),
+        updatedAt: new Date(),
+      })
       .where(eq(plantsTable.id, id))
       .returning();
     if (!plant) {
       res.status(404).json({ message: "Usina não encontrada" });
       return;
     }
-    if (plant.projectId != null) await autoAdvanceHomologacao(plant.projectId);
+    if (plant.projectId != null) {
+      await autoAdvanceHomologacao(plant.projectId);
+      await fillConcessionariaTrackingLink(plant.projectId);
+    }
     res.json(plant);
   } catch (err) {
     req.log.error({ err }, "Failed to update plant");

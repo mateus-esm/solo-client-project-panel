@@ -56,6 +56,7 @@ export const plantsTable = pgTable(
     tipoUsina: text("tipo_usina"),
     status: text("status"),
     concessionaria: text("concessionaria"),
+    concessionariaId: integer("concessionaria_id"),
     enderecoInstalacao: text("endereco_instalacao"),
     city: text("city"),
     state: text("state"),
@@ -103,6 +104,7 @@ export const plantsTable = pgTable(
   (table) => [
     uniqueIndex("UQ_plants_project").on(table.projectId),
     index("IDX_plants_client").on(table.clientId),
+    index("IDX_plants_concessionaria").on(table.concessionariaId),
   ],
 );
 

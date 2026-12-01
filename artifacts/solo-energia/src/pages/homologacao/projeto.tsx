@@ -12,6 +12,8 @@ import {
   NotebookPen,
   Download,
   CheckSquare,
+  ExternalLink,
+  Building2,
 } from "lucide-react";
 import { HomologacaoLayout } from "@/components/homologacao-layout";
 import { ProcessoFicha } from "@/components/processo-ficha";
@@ -50,6 +52,16 @@ interface Service {
 interface ProjectDetail {
   project: InternalProject;
   plant: HomologacaoPlant | null;
+  concessionaria: {
+    id: number;
+    name: string;
+    state: string;
+    trackingUrl: string | null;
+    portalUrl: string | null;
+    links: Array<{ label: string; url: string }> | null;
+    contacts: Array<{ name: string; role?: string | null; phone?: string | null; email?: string | null; notes?: string | null }> | null;
+    documents: Array<{ id: number; name: string; contentType: string; downloadUrl: string }>;
+  } | null;
   checklist: Array<{ id: number }>;
   documents: Document[];
   services: Service[];
@@ -639,7 +651,7 @@ export default function HomologacaoProjetoPage() {
     );
   }
 
-  const { project, plant, documents, services, clientIntake, contract, contractAccepted } = data;
+  const { project, plant, concessionaria, documents, services, clientIntake, contract, contractAccepted } = data;
   const deadline =
     project.estimatedActivation ??
     (project as any).dataConclusaoPrevista ??
@@ -751,6 +763,52 @@ export default function HomologacaoProjetoPage() {
         plant={plant}
         onUpdated={invalidate}
       />
+
+      {concessionaria && (
+        <section className="mb-5 rounded-3xl border border-white/5 bg-card p-5 sm:p-6" data-testid="panel-project-concessionaria">
+          <div className="mb-4 flex items-start gap-3">
+            <Building2 className="mt-0.5 h-5 w-5 text-primary" />
+            <div>
+              <h2 className="text-base font-medium text-foreground">{concessionaria.name}</h2>
+              <p className="text-xs text-muted-foreground">Concessionária · {concessionaria.state}</p>
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-x-5 gap-y-2 text-sm">
+            {concessionaria.trackingUrl && <a href={concessionaria.trackingUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 text-primary hover:underline"><ExternalLink className="h-4 w-4" /> Acompanhamento de solicitações</a>}
+            {concessionaria.portalUrl && <a href={concessionaria.portalUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 text-primary hover:underline"><ExternalLink className="h-4 w-4" /> Portal de acesso</a>}
+            {concessionaria.links?.map((link, index) => <a key={index} href={link.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 text-primary hover:underline"><ExternalLink className="h-4 w-4" /> {link.label}</a>)}
+          </div>
+          {(concessionaria.contacts?.length ?? 0) > 0 && (
+            <div className="mt-5 border-t border-white/5 pt-4">
+              <h3 className="mb-3 text-xs font-medium uppercase tracking-wide text-muted-foreground">Contatos importantes</h3>
+              <div className="grid gap-3 sm:grid-cols-2">
+                {concessionaria.contacts?.map((contact, index) => (
+                  <div key={index} className="rounded-xl bg-background/50 p-3" data-testid={`project-concessionaria-contact-${index}`}>
+                    <p className="text-sm font-medium text-foreground">{contact.name}</p>
+                    {contact.role && <p className="text-xs text-muted-foreground">{contact.role}</p>}
+                    {contact.phone && <a href={`tel:${contact.phone}`} className="mt-1 block text-xs text-primary hover:underline">{contact.phone}</a>}
+                    {contact.email && <a href={`mailto:${contact.email}`} className="block text-xs text-primary hover:underline">{contact.email}</a>}
+                    {contact.notes && <p className="mt-1 text-xs text-muted-foreground">{contact.notes}</p>}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+          {(concessionaria.documents?.length ?? 0) > 0 && (
+            <div className="mt-5 border-t border-white/5 pt-4">
+              <h3 className="mb-3 text-xs font-medium uppercase tracking-wide text-muted-foreground">Normas e manuais</h3>
+              <div className="space-y-2">
+                {concessionaria.documents.map((document) => (
+                  <a key={document.id} href={document.downloadUrl} className="flex min-h-11 items-center justify-between gap-3 rounded-xl bg-background/50 px-3 py-2 text-sm hover:bg-background" data-testid={`link-project-concessionaria-document-${document.id}`}>
+                    <span className="flex min-w-0 items-center gap-2 truncate text-foreground"><FileText className="h-4 w-4 shrink-0 text-primary" />{document.name}</span>
+                    <Download className="h-4 w-4 shrink-0 text-muted-foreground" />
+                  </a>
+                ))}
+              </div>
+            </div>
+          )}
+        </section>
+      )}
 
       {/* Documents */}
       <div className="mb-5">

@@ -1,5 +1,5 @@
 import { Link, useLocation } from "wouter";
-import { LogOut, LayoutList, LayoutDashboard, Columns3, Wallet } from "lucide-react";
+import { LogOut, LayoutList, LayoutDashboard, Columns3, Wallet, Building2 } from "lucide-react";
 import logoUrl from "@assets/001_1775433962945.png";
 import { useHomologacaoAuth, useHomologacaoLogout } from "@/hooks/use-homologacao-auth";
 
@@ -8,6 +8,7 @@ const NAV = [
   { href: "/homologacao/projetos", label: "Projetos", icon: LayoutList, exact: false },
   { href: "/homologacao/kanban", label: "Kanban", icon: Columns3, exact: true },
   { href: "/homologacao/financeiro", label: "Financeiro", icon: Wallet, exact: true },
+  { href: "/homologacao/concessionarias", label: "Concessionárias", icon: Building2, exact: true },
 ];
 
 export function HomologacaoLayout({ children }: { children: React.ReactNode }) {

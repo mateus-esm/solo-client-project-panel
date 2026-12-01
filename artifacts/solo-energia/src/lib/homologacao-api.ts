@@ -93,6 +93,7 @@ export interface HomologacaoPlant {
   name: string | null;
   tipoUsina: string | null;
   concessionaria: string | null;
+  concessionariaId?: number | null;
   enderecoInstalacao: string | null;
   city: string | null;
   state: string | null;

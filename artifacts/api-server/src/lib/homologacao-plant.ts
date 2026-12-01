@@ -4,6 +4,7 @@ export const HOMOLOGACAO_PLANT_SAFE_KEYS = [
   "name",
   "tipoUsina",
   "concessionaria",
+  "concessionariaId",
   "enderecoInstalacao",
   "city",
   "state",

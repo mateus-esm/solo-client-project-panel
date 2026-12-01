@@ -1,4 +1,5 @@
 import { Router, type IRouter, type RequestHandler } from "express";
+import { Readable } from "stream";
 import multer from "multer";
 import { db } from "@workspace/db";
 import {
@@ -23,11 +24,18 @@ import {
   servicesTable,
   projectChecklistItemsTable,
   plantsTable,
+  concessionariasTable,
+  concessionariaDocumentsTable,
   whatsappGroupsTable,
 } from "@workspace/db/schema";
 import { eq, and, asc, desc, inArray, sql } from "drizzle-orm";
 import { z } from "zod/v4";
 import { ObjectStorageService } from "../lib/objectStorage";
+import {
+  matchConcessionaria,
+  ownsConcessionariaDocument,
+} from "../lib/concessionarias";
+import { fillConcessionariaTrackingLink } from "../lib/concessionaria-sync";
 import {
   hashPassword,
   verifyPassword,
@@ -174,6 +182,79 @@ router.get("/homologacao/auth/check", requireHomologacao, (req: AuthenticatedReq
   res.json({ ok: true, name: req.technician!.name, email: req.technician!.email });
 });
 
+router.get("/homologacao/concessionarias", requireHomologacao, async (req, res) => {
+  try {
+    const [rows, documents] = await Promise.all([
+      db.select().from(concessionariasTable).orderBy(
+        asc(concessionariasTable.state),
+        asc(concessionariasTable.name),
+      ),
+      db.select({
+        id: concessionariaDocumentsTable.id,
+        concessionariaId: concessionariaDocumentsTable.concessionariaId,
+        name: concessionariaDocumentsTable.name,
+        contentType: concessionariaDocumentsTable.contentType,
+      }).from(concessionariaDocumentsTable).orderBy(asc(concessionariaDocumentsTable.id)),
+    ]);
+    res.json(rows.map((row) => ({
+      ...row,
+      documents: documents
+        .filter((document) => document.concessionariaId === row.id)
+        .map(({ id, name, contentType }) => ({
+          id,
+          name,
+          contentType,
+          downloadUrl: `/api/homologacao/concessionarias/${row.id}/documents/${id}/download`,
+        })),
+    })));
+  } catch (err) {
+    req.log.error({ err }, "Failed to list technician concessionarias");
+    res.status(500).json({ message: "Não foi possível carregar as concessionárias" });
+  }
+});
+
+router.get(
+  "/homologacao/concessionarias/:id/documents/:documentId/download",
+  requireHomologacao,
+  async (req, res) => {
+    try {
+      const id = Number(req.params.id);
+      const documentId = Number(req.params.documentId);
+      if (!Number.isInteger(id) || !Number.isInteger(documentId)) {
+        res.status(400).json({ message: "ID inválido" });
+        return;
+      }
+      const [document] = await db.select().from(concessionariaDocumentsTable)
+        .where(and(
+          eq(concessionariaDocumentsTable.id, documentId),
+          eq(concessionariaDocumentsTable.concessionariaId, id),
+        )).limit(1);
+      if (!document) {
+        res.status(404).json({ message: "Documento não encontrado" });
+        return;
+      }
+      if (!ownsConcessionariaDocument(document, id, documentId)) {
+        res.status(404).json({ message: "Documento não encontrado" });
+        return;
+      }
+      const file = await objectStorage.getObjectEntityFile(document.objectPath);
+      const response = await objectStorage.downloadObject(file);
+      res.status(response.status);
+      response.headers.forEach((value, key) => res.setHeader(key, value));
+      res.setHeader("Content-Disposition", `attachment; filename*=UTF-8''${encodeURIComponent(document.name)}`);
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      if (response.body) {
+        Readable.fromWeb(response.body as ReadableStream<Uint8Array>).pipe(res);
+      } else {
+        res.end();
+      }
+    } catch (err) {
+      req.log.error({ err }, "Failed to download concessionaria document");
+      res.status(500).json({ message: "Não foi possível baixar o documento" });
+    }
+  },
+);
+
 // ─── Helper: assert project is in homologacao scope ───────────────────────────
 
 /**
@@ -204,6 +285,7 @@ async function getSafeHomologacaoPlant(projectId: number) {
     name: plantsTable.name,
     tipoUsina: plantsTable.tipoUsina,
     concessionaria: plantsTable.concessionaria,
+    concessionariaId: plantsTable.concessionariaId,
     enderecoInstalacao: plantsTable.enderecoInstalacao,
     city: plantsTable.city,
     state: plantsTable.state,
@@ -230,6 +312,51 @@ async function getSafeHomologacaoPlant(projectId: number) {
     .where(eq(plantsTable.projectId, projectId))
     .limit(1);
   return toSafeHomologacaoPlant(plant);
+}
+
+async function getProjectConcessionaria(projectId: number) {
+  const [plant] = await db.select({
+    id: plantsTable.id,
+    concessionaria: plantsTable.concessionaria,
+    state: plantsTable.state,
+    concessionariaId: plantsTable.concessionariaId,
+    linked: {
+      id: concessionariasTable.id,
+      name: concessionariasTable.name,
+      state: concessionariasTable.state,
+      trackingUrl: concessionariasTable.trackingUrl,
+      portalUrl: concessionariasTable.portalUrl,
+      links: concessionariasTable.links,
+      contacts: concessionariasTable.contacts,
+    },
+  }).from(plantsTable)
+    .leftJoin(concessionariasTable, eq(plantsTable.concessionariaId, concessionariasTable.id))
+    .where(eq(plantsTable.projectId, projectId))
+    .limit(1);
+  if (!plant) return null;
+  if (plant.linked?.id) return plant.linked;
+  const name = plant.concessionaria?.trim();
+  if (!name) return null;
+  const candidates = await db.select({
+    id: concessionariasTable.id,
+    name: concessionariasTable.name,
+    state: concessionariasTable.state,
+    trackingUrl: concessionariasTable.trackingUrl,
+    portalUrl: concessionariasTable.portalUrl,
+    links: concessionariasTable.links,
+    contacts: concessionariasTable.contacts,
+  }).from(concessionariasTable)
+    .where(sql`lower(trim(${concessionariasTable.name})) = lower(trim(${name}))`)
+    .orderBy(asc(concessionariasTable.id));
+  const match = matchConcessionaria(candidates, name, plant.state);
+  if (!match) return null;
+  await db.update(plantsTable).set({ concessionariaId: match.id, updatedAt: new Date() })
+    .where(eq(plantsTable.id, plant.id));
+  return match;
+}
+
+async function fillDefaultTrackingLink(projectId: number) {
+  await fillConcessionariaTrackingLink(projectId);
 }
 
 // ─── Ficha do processo (helpers) ──────────────────────────────────────────────
@@ -355,8 +482,11 @@ async function getOrCreateProcesso(projectId: number) {
         actorLabel: "Fase antiga mapeada",
       });
     }
+    await fillDefaultTrackingLink(projectId);
     await ensureHomologacaoWorkflowDocumentSlots(projectId);
-    return updated ?? existing;
+    const [refreshed] = await db.select().from(homologacaoProcessosTable)
+      .where(eq(homologacaoProcessosTable.projectId, projectId)).limit(1);
+    return refreshed ?? updated ?? existing;
   }
   const [project] = await db.select({
     subStage: projectsTable.subStage,
@@ -389,7 +519,10 @@ async function getOrCreateProcesso(projectId: number) {
       actorLabel: "Entrada na homologação",
     });
     await ensureHomologacaoWorkflowDocumentSlots(projectId);
-    return created;
+    await fillDefaultTrackingLink(projectId);
+    const [refreshed] = await db.select().from(homologacaoProcessosTable)
+      .where(eq(homologacaoProcessosTable.projectId, projectId)).limit(1);
+    return refreshed ?? created;
   }
   const [row] = await db
     .select()
@@ -397,7 +530,10 @@ async function getOrCreateProcesso(projectId: number) {
     .where(eq(homologacaoProcessosTable.projectId, projectId))
     .limit(1);
   await ensureHomologacaoWorkflowDocumentSlots(projectId);
-  return row;
+  await fillDefaultTrackingLink(projectId);
+  const [refreshed] = await db.select().from(homologacaoProcessosTable)
+    .where(eq(homologacaoProcessosTable.projectId, projectId)).limit(1);
+  return refreshed ?? row;
 }
 
 async function patchProcesso(
@@ -1329,7 +1465,7 @@ router.get("/homologacao/projects/:id", requireHomologacao, async (req, res) => 
       .orderBy(desc(homologacaoProjectContractsTable.id))
       .limit(1);
     const contractAccepted = contract?.status === "signed";
-    const [checklist, documents, services, [intake], plant] = await Promise.all([
+    const [checklist, documents, services, [intake], plant, concessionaria] = await Promise.all([
       db
         .select()
         .from(projectChecklistItemsTable)
@@ -1366,7 +1502,17 @@ router.get("/homologacao/projects/:id", requireHomologacao, async (req, res) => 
         .where(eq(clientIntakeSubmissionsTable.projectId, id))
         .limit(1),
       getSafeHomologacaoPlant(id),
+      getProjectConcessionaria(id),
     ]);
+    const concessionariaDocuments = concessionaria
+      ? await db.select({
+          id: concessionariaDocumentsTable.id,
+          name: concessionariaDocumentsTable.name,
+          contentType: concessionariaDocumentsTable.contentType,
+        }).from(concessionariaDocumentsTable)
+          .where(eq(concessionariaDocumentsTable.concessionariaId, concessionaria.id))
+          .orderBy(asc(concessionariaDocumentsTable.id))
+      : [];
 
     // Ficha do cliente: lista fixa de campos, sem as senhas das unidades.
     const d = intake?.data ?? {};
@@ -1391,6 +1537,13 @@ router.get("/homologacao/projects/:id", requireHomologacao, async (req, res) => 
     res.json({
       project: toSafeProject(project),
       plant,
+      concessionaria: concessionaria ? {
+        ...concessionaria,
+        documents: concessionariaDocuments.map((document) => ({
+          ...document,
+          downloadUrl: `/api/homologacao/concessionarias/${concessionaria.id}/documents/${document.id}/download`,
+        })),
+      } : null,
       checklist,
       documents,
       services,
