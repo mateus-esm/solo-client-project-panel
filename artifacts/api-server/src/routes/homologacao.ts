@@ -21,6 +21,7 @@ import {
   servicesTable,
   projectChecklistItemsTable,
   plantsTable,
+  whatsappGroupsTable,
 } from "@workspace/db/schema";
 import { eq, and, asc, desc, inArray, sql } from "drizzle-orm";
 import { z } from "zod/v4";
@@ -46,6 +47,9 @@ import {
   missingHomologacaoDetails,
 } from "../lib/homologacao-details";
 import { isValidCpf, signServiceContractSchema } from "../lib/service-proposal";
+import { sendWhatsApp } from "../lib/notifications";
+import { buildHomologacaoDocumentUploadedAlert } from "../lib/messaging";
+import { sendText } from "../lib/whatsmiau";
 import {
   autoAdvanceHomologacao,
   getHomologacaoWorkflowView,
@@ -281,20 +285,20 @@ async function ensureHomologacaoWorkflowDocumentSlots(projectId: number): Promis
     },
     {
       kind: "fsa",
-      name: "FSA assinada",
-      description: "Anexe a versão assinada da FSA.",
+      name: "FSA para assinatura",
+      description: "Anexe a FSA para revisão e assinatura do cliente.",
       required: true,
     },
     {
       kind: "art",
-      name: "ART assinada",
-      description: "Anexe a versão assinada da ART.",
+      name: "ART para assinatura",
+      description: "Anexe a ART para revisão e assinatura do cliente.",
       required: true,
     },
     {
       kind: "rateio",
-      name: "Rateio assinado",
-      description: "Anexe a versão assinada do Rateio quando aplicável.",
+      name: "Rateio para assinatura",
+      description: "Anexe o Rateio para revisão e assinatura quando aplicável.",
       required: false,
     },
   ] as const;
@@ -852,6 +856,14 @@ router.post(
         res.status(403).json({ message: "Este documento não pode ser enviado pelo portal do técnico." });
         return;
       }
+      if (document.signatureStatus === "sent" || document.signatureStatus === "signed") {
+        res.status(409).json({ message: "O documento já foi liberado ou assinado e não pode ser substituído." });
+        return;
+      }
+      if (homologacaoWorkflowDocumentKind(document.name) === "rateio" && document.signatureApplicable === false) {
+        res.status(409).json({ message: "Marque o Rateio como aplicável antes de anexar o arquivo." });
+        return;
+      }
       if (!req.file) {
         res.status(400).json({ message: "Arquivo não enviado" });
         return;
@@ -859,6 +871,10 @@ router.post(
       const { mimetype, buffer } = req.file;
       if (!ALLOWED_CONTENT_TYPES.includes(mimetype)) {
         res.status(400).json({ message: "Tipo de arquivo não permitido. Use PDF, JPG ou PNG." });
+        return;
+      }
+      if (isHomologacaoSignatureDocumentName(document.name) && mimetype !== "application/pdf") {
+        res.status(400).json({ message: "Os documentos para assinatura devem estar em PDF." });
         return;
       }
       const uploadURL = await objectStorage.getObjectEntityUploadURL();
@@ -879,6 +895,15 @@ router.post(
           objectPath,
           uploadedAt: new Date(),
           type: "available_download",
+          ...(isHomologacaoSignatureDocumentName(document.name) ? {
+            signatureStatus: "awaiting_release",
+            signatureOriginalObjectPath: document.signatureOriginalObjectPath,
+            signatureResubmissionObjectPath: null,
+            signatureReleasedAt: null,
+            signatureSignedAt: null,
+            clicksignEnvelopeId: null,
+            clicksignDocumentId: null,
+          } : {}),
           ...(isHomologacaoSignatureDocumentName(document.name)
             ? {
                 description: [
@@ -894,16 +919,117 @@ router.post(
         .where(eq(documentsTable.id, documentId))
         .returning();
       await autoAdvanceHomologacao(projectId);
+      if (isHomologacaoSignatureDocumentName(document.name)) {
+        const [homologationGroup] = await db
+          .select({ jid: whatsappGroupsTable.jid })
+          .from(whatsappGroupsTable)
+          .where(and(
+            eq(whatsappGroupsTable.projectId, projectId),
+            eq(whatsappGroupsTable.kind, "homologacao"),
+          ))
+          .limit(1);
+        const alert = buildHomologacaoDocumentUploadedAlert(
+          project.clientName,
+          document.name,
+          projectId,
+        );
+        if (homologationGroup?.jid) {
+          const result = await sendText(homologationGroup.jid, alert);
+          if (!result.ok) {
+            req.log.warn(
+              { projectId, documentId, error: result.error },
+              "Could not notify the homologation group about the uploaded signature document",
+            );
+          }
+        } else {
+          const admins = (process.env.WHATSAPP_ADMIN_PHONES ?? "")
+            .split(",")
+            .map((entry) => entry.trim().split(":")[0] ?? "")
+            .filter(Boolean);
+          if (admins.length) {
+            const results = await Promise.all(admins.map((phone) => sendText(phone, alert)));
+            const failed = results.filter((result) => !result.ok).length;
+            if (failed) {
+              req.log.warn(
+                { projectId, documentId, failedRecipients: failed },
+                "Could not notify all ERP admins about the uploaded signature document",
+              );
+            }
+          } else {
+            req.log.warn(
+              { projectId, documentId },
+              "No homologation group or ERP admin recipients are configured for the uploaded signature document",
+            );
+          }
+        }
+      }
       res.json({
         id: updated.id,
         name: updated.name,
         type: updated.type,
         fileUrl: updated.fileUrl,
+        signatureStatus: updated.signatureStatus,
         uploadedAt: updated.uploadedAt?.toISOString() ?? null,
       });
     } catch (err) {
       req.log.error({ err }, "Failed to upload homologation workflow document");
       res.status(500).json({ message: "Não foi possível enviar o documento." });
+    }
+  },
+);
+
+router.patch(
+  "/homologacao/projects/:id/documents/:documentId/applicability",
+  requireHomologacao,
+  async (req: AuthenticatedRequest, res) => {
+    try {
+      const projectId = Number(req.params.id);
+      const documentId = Number(req.params.documentId);
+      const applicable = (req.body as { applicable?: unknown })?.applicable;
+      if (!Number.isInteger(projectId) || !Number.isInteger(documentId) || typeof applicable !== "boolean") {
+        res.status(400).json({ message: "Informe uma aplicação válida para o Rateio." });
+        return;
+      }
+      const project = await requireHomologacaoProject(projectId, req.technician!.id);
+      if (!project) {
+        res.status(404).json({ message: "Projeto não encontrado" });
+        return;
+      }
+      const [document] = await db.select().from(documentsTable).where(and(
+        eq(documentsTable.id, documentId),
+        eq(documentsTable.projectId, projectId),
+      )).limit(1);
+      if (!document || homologacaoWorkflowDocumentKind(document.name) !== "rateio") {
+        res.status(404).json({ message: "Documento de Rateio não encontrado." });
+        return;
+      }
+      const [contract] = await db.select({ status: homologacaoProjectContractsTable.status })
+        .from(homologacaoProjectContractsTable)
+        .where(and(
+          eq(homologacaoProjectContractsTable.projectId, projectId),
+          eq(homologacaoProjectContractsTable.technicianId, req.technician!.id),
+        ))
+        .orderBy(desc(homologacaoProjectContractsTable.id))
+        .limit(1);
+      if (contract?.status !== "signed") {
+        res.status(403).json({ message: "Assine o contrato do serviço antes de alterar documentos." });
+        return;
+      }
+      if (["sent", "signed"].includes(document.signatureStatus ?? "")) {
+        res.status(409).json({ message: "O Rateio já foi liberado ou assinado." });
+        return;
+      }
+      const [updated] = await db.update(documentsTable).set({
+        signatureApplicable: applicable,
+        signatureStatus: applicable
+          ? (document.fileUrl ? "awaiting_release" : null)
+          : "not_applicable",
+      }).where(eq(documentsTable.id, documentId)).returning();
+      await autoAdvanceHomologacao(projectId);
+      res.json({ id: updated.id, signatureApplicable: updated.signatureApplicable, signatureStatus: updated.signatureStatus });
+    } catch (err) {
+      req.log.error({ err }, "Failed to update homologation rateio applicability");
+      res.status(500).json({ message: "Não foi possível atualizar a aplicação do Rateio." });
     }
   },
 );

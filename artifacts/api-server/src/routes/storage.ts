@@ -2,6 +2,7 @@ import { Router, type IRouter, type Request, type Response } from "express";
 import { Readable } from "stream";
 import { ObjectStorageService, ObjectNotFoundError } from "../lib/objectStorage";
 import { isAssignedHomologacaoPlantFile } from "../lib/homologacao-plant";
+import { canClientAccessHomologacaoDocumentObject } from "../lib/homologacao-document-access";
 import { resolveSession } from "../lib/auth";
 import { resolveAdminSession } from "../lib/adminAuth";
 import { resolveInstallerSession, INSTALLER_COOKIE } from "../lib/installerAuth";
@@ -151,11 +152,26 @@ router.get("/storage/objects/*path", async (req: Request, res: Response) => {
         const session = await resolveSession(sessionToken);
         if (session) {
           const [docRecord] = await db
-            .select({ projectId: documentsTable.projectId })
+            .select({
+              projectId: documentsTable.projectId,
+              objectPath: documentsTable.objectPath,
+              signatureStatus: documentsTable.signatureStatus,
+              signatureReleasedAt: documentsTable.signatureReleasedAt,
+              signatureResubmissionObjectPath: documentsTable.signatureResubmissionObjectPath,
+            })
             .from(documentsTable)
-            .where(eq(documentsTable.objectPath, objectPath))
+            .where(or(
+              eq(documentsTable.objectPath, objectPath),
+              eq(documentsTable.signatureResubmissionObjectPath, objectPath),
+            ))
             .limit(1);
-          if (docRecord && docRecord.projectId === session.projectId) authorized = true;
+          if (docRecord && docRecord.projectId === session.projectId) {
+            authorized = canClientAccessHomologacaoDocumentObject({
+              sessionProjectId: session.projectId,
+              requestedObjectPath: objectPath,
+              document: docRecord,
+            });
+          }
         }
       }
     }
@@ -201,7 +217,11 @@ router.get("/storage/objects/*path", async (req: Request, res: Response) => {
               .innerJoin(projectsTable, eq(documentsTable.projectId, projectsTable.id))
               .where(
                 and(
-                  eq(documentsTable.objectPath, objectPath),
+                  or(
+                    eq(documentsTable.objectPath, objectPath),
+                    eq(documentsTable.signatureOriginalObjectPath, objectPath),
+                    eq(documentsTable.signatureResubmissionObjectPath, objectPath),
+                  ),
                   eq(projectsTable.homologacaoTechnicianId, tech.technicianId)
                 )
               )

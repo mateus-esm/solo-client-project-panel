@@ -5,6 +5,7 @@ import {
   projectsTable, documentsTable, notificationsTable, paymentsTable,
   DEFAULT_SECTION_VISIBILITY, type SectionVisibility,
   clientIntakeSubmissionsTable,
+  isHomologacaoSignatureDocumentName,
 } from "@workspace/db/schema";
 import { eq, and } from "drizzle-orm";
 import { z } from "zod/v4";
@@ -14,6 +15,7 @@ import { ObjectStorageService } from "../lib/objectStorage";
 import { comprovanteStore } from "../lib/comprovanteStore";
 import { ensureClientIntakeDocuments } from "../lib/client-intake";
 import { autoAdvanceHomologacao } from "../lib/homologacao-workflow";
+import { sendWhatsApp } from "../lib/notifications";
 
 const objectStorage = new ObjectStorageService();
 
@@ -208,6 +210,9 @@ function formatDocument(d: typeof documentsTable.$inferSelect) {
     required: d.required,
     description: d.description ?? null,
     fileUrl: d.fileUrl ?? null,
+    signatureStatus: d.signatureStatus ?? null,
+    signatureDeliveryMode: d.signatureDeliveryMode ?? null,
+    signatureApplicable: d.signatureApplicable ?? null,
     uploadedAt: d.uploadedAt ? d.uploadedAt.toISOString() : null,
     createdAt: d.createdAt.toISOString(),
   };
@@ -226,7 +231,16 @@ router.get("/documents", requireAuth, async (req, res) => {
       .from(documentsTable)
       .where(eq(documentsTable.projectId, req.sessionProjectId!));
 
-    const formatted = docs.map(formatDocument);
+    const visibleDocs = docs.filter((document) => {
+      if (
+        isHomologacaoSignatureDocumentName(document.name)
+        && !document.signatureReleasedAt
+      ) {
+        return false;
+      }
+      return true;
+    });
+    const formatted = visibleDocs.map(formatDocument);
     const filtered = formatted.filter((d) => {
       const key = `documents_${d.displayCategory}` as keyof SectionVisibility;
       return sv[key] !== false;
@@ -236,6 +250,38 @@ router.get("/documents", requireAuth, async (req, res) => {
     req.log.error({ err }, "Failed to list documents");
     res.status(500).json({ message: "Internal server error" });
   }
+});
+
+router.get("/documents/:id/signature-widget", requireAuth, async (req, res) => {
+  const id = Number.parseInt(String(req.params.id), 10);
+  if (!Number.isInteger(id)) {
+    res.status(400).json({ message: "Documento inválido." });
+    return;
+  }
+  const [document] = await db.select({
+    name: documentsTable.name,
+    signatureStatus: documentsTable.signatureStatus,
+    signatureDeliveryMode: documentsTable.signatureDeliveryMode,
+    signatureReleasedAt: documentsTable.signatureReleasedAt,
+    clicksignSignerId: documentsTable.clicksignSignerId,
+  }).from(documentsTable).where(and(
+    eq(documentsTable.id, id),
+    eq(documentsTable.projectId, req.sessionProjectId!),
+  )).limit(1);
+  if (!document || !isHomologacaoSignatureDocumentName(document.name)) {
+    res.status(404).json({ message: "Documento de assinatura não encontrado." });
+    return;
+  }
+  if (
+    document.signatureStatus !== "sent"
+    || document.signatureDeliveryMode === "whatsapp"
+    || !document.signatureReleasedAt
+    || !document.clicksignSignerId
+  ) {
+    res.status(409).json({ message: "Este documento ainda não está disponível para assinatura incorporada." });
+    return;
+  }
+  res.json({ signerKey: document.clicksignSignerId, endpoint: "https://sandbox.clicksign.com" });
 });
 
 const intakeDataSchema = z.object({
@@ -436,6 +482,67 @@ router.post("/documents/:id/upload", requireAuth, uploadSingle, async (req, res)
   } catch (err) {
     req.log.error({ err }, "Failed to upload document");
     res.status(500).json({ message: "Erro interno" });
+  }
+});
+
+router.post("/documents/:id/signature-upload", requireAuth, uploadSingle, async (req, res) => {
+  const id = Number.parseInt(String(req.params.id), 10);
+  if (!Number.isInteger(id)) {
+    res.status(400).json({ message: "ID inválido" });
+    return;
+  }
+  if (!req.file) {
+    res.status(400).json({ message: "Arquivo não enviado" });
+    return;
+  }
+  if (req.file.mimetype !== "application/pdf") {
+    res.status(400).json({ message: "Envie o documento assinado em PDF." });
+    return;
+  }
+  try {
+    const [document] = await db.select().from(documentsTable).where(and(
+      eq(documentsTable.id, id),
+      eq(documentsTable.projectId, req.sessionProjectId!),
+    )).limit(1);
+    if (!document || !document.signatureStatus || !document.signatureReleasedAt) {
+      res.status(404).json({ message: "Documento liberado para assinatura não encontrado." });
+      return;
+    }
+    if (["signed", "not_applicable"].includes(document.signatureStatus)) {
+      res.status(409).json({ message: "Este documento não está aguardando uma nova assinatura." });
+      return;
+    }
+    const uploadURL = await objectStorage.getObjectEntityUploadURL();
+    const objectPath = objectStorage.normalizeObjectEntityPath(uploadURL);
+    const gcsRes = await fetch(uploadURL, {
+      method: "PUT",
+      body: req.file.buffer,
+      headers: { "Content-Type": req.file.mimetype },
+    });
+    if (!gcsRes.ok) {
+      req.log.error({ status: gcsRes.status }, "GCS upload failed (client signed homologation document)");
+      res.status(502).json({ message: "Falha ao enviar para o armazenamento" });
+      return;
+    }
+    const [updated] = await db.update(documentsTable).set({
+      signatureResubmissionObjectPath: objectPath,
+      signatureStatus: "client_signed_pending_review",
+    }).where(eq(documentsTable.id, id)).returning();
+    const [project] = await db.select({
+      clientName: projectsTable.clientName,
+    }).from(projectsTable).where(eq(projectsTable.id, req.sessionProjectId!)).limit(1);
+    const admins = (process.env.WHATSAPP_ADMIN_PHONES ?? "")
+      .split(",")
+      .map((entry) => entry.trim().split(":")[0] ?? "")
+      .filter(Boolean);
+    await Promise.all(admins.map((phone) => sendWhatsApp(
+      phone,
+      `O cliente reenviou um documento assinado para conferência.\nProjeto: ${project?.clientName ?? "Projeto"} (#${req.sessionProjectId})\nDocumento: ${document.name}\nConfirme a assinatura no ERP.`,
+    )));
+    res.json({ id: updated.id, signatureStatus: updated.signatureStatus });
+  } catch (err) {
+    req.log.error({ err }, "Failed to receive client-signed homologation document");
+    res.status(500).json({ message: "Não foi possível receber o documento assinado." });
   }
 });
 

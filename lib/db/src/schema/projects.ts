@@ -132,6 +132,17 @@ export const documentsTable = pgTable("documents", {
   description: text("description"),
   fileUrl: text("file_url"),
   objectPath: text("object_path"),
+  /** Clicksign/manual signature lifecycle; null for ordinary project documents. */
+  signatureStatus: text("signature_status"),
+  signatureDeliveryMode: text("signature_delivery_mode"),
+  signatureApplicable: boolean("signature_applicable"),
+  signatureReleasedAt: timestamp("signature_released_at"),
+  signatureSignedAt: timestamp("signature_signed_at"),
+  signatureOriginalObjectPath: text("signature_original_object_path"),
+  signatureResubmissionObjectPath: text("signature_resubmission_object_path"),
+  clicksignEnvelopeId: text("clicksign_envelope_id"),
+  clicksignDocumentId: text("clicksign_document_id"),
+  clicksignSignerId: text("clicksign_signer_id"),
   uploadedAt: timestamp("uploaded_at"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 }, (table) => [

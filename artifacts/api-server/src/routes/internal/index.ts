@@ -11,6 +11,7 @@ import plantsRouter from "./plants";
 import stockRouter from "./stock";
 import whatsappRouter from "./whatsapp";
 import homologacaoGmailRouter from "./homologacao-gmail";
+import homologacaoSignaturesRouter from "./homologacao-signatures";
 import contractsRouter from "./contracts";
 import { indicacoesRouter } from "../sales";
 import { requireAdmin } from "../../lib/adminAuth";
@@ -31,6 +32,7 @@ router.use(plantsRouter);
 router.use(stockRouter);
 router.use(whatsappRouter);
 router.use(homologacaoGmailRouter);
+router.use(homologacaoSignaturesRouter);
 router.use(contractsRouter);
 router.use(indicacoesRouter);
 

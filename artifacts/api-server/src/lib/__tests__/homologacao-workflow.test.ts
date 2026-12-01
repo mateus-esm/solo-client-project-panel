@@ -36,8 +36,13 @@ describe("homologação workflow phases", () => {
     }).map(({ id, done }) => [id, done])).toEqual([
       ["fsa_assinada", true],
       ["art_assinada", true],
+      ["rateio_decidido", true],
       ["rateio_assinado", true],
     ]);
+    expect(evaluateHomologacaoStageChecklist("assinatura_documentos", {
+      documents,
+      rateioApplicable: null,
+    }).find(({ id }) => id === "rateio_decidido")?.done).toBe(false);
     expect(evaluateHomologacaoStageChecklist("assinatura_documentos", {
       documents: [{ ...documents[1], name: "FSA.pdf" }],
       rateioApplicable: true,

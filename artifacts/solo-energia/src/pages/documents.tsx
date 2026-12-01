@@ -23,10 +23,16 @@ import {
 import { format, parseISO } from "date-fns";
 import { ptBR } from "date-fns/locale";
 import { staggerContainer, itemUp, redBullSpring } from "@/lib/animations";
+import { EmbeddedClicksignSignature } from "@/components/embedded-clicksign-signature";
 
 const ALLOWED_TYPES = ["application/pdf", "image/jpeg", "image/png", "image/jpg"];
 const ALLOWED_EXT = ".pdf,.jpg,.jpeg,.png";
 const MAX_SIZE = 10 * 1024 * 1024;
+type ClientDocument = Document & {
+  signatureStatus?: string | null;
+  signatureDeliveryMode?: "portal" | "whatsapp" | null;
+  signatureApplicable?: boolean | null;
+};
 
 // Display category config: icon, label, subtitle, section number
 const DISPLAY_CATEGORIES: {
@@ -69,7 +75,7 @@ function getDisplayCategory(doc: Document): string {
 }
 
 interface DocCardProps {
-  doc: Document;
+  doc: ClientDocument;
   onUploaded: () => void;
 }
 
@@ -78,6 +84,8 @@ function DocCard({ doc, onUploaded }: DocCardProps) {
   const isUploaded = doc.type === "available_download";
   const isEntrada = doc.category === "entrada";
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const signedFileInputRef = useRef<HTMLInputElement>(null);
+  const [sendingSignedCopy, setSendingSignedCopy] = useState(false);
 
   const { mutate: uploadDoc, isPending: uploading } = useUploadDocument({
     mutation: {
@@ -106,6 +114,47 @@ function DocCard({ doc, onUploaded }: DocCardProps) {
     [doc.id, uploadDoc]
   );
 
+  const isSignatureDocument = Boolean(doc.signatureStatus && doc.signatureStatus !== "not_applicable");
+  const signatureLabels: Record<string, string> = {
+    awaiting_release: "Aguardando liberação",
+    preparing: "Preparando assinatura",
+    sent: "Enviado para assinatura",
+    signed: "Assinado",
+    refused: "Recusado",
+    expired: "Expirado",
+    client_signed_pending_review: "Assinatura reenviada, aguardando conferência",
+  };
+
+  async function uploadSignedCopy(file: File) {
+    if (file.type !== "application/pdf") {
+      toast.error("Envie o documento assinado em PDF.");
+      return;
+    }
+    if (file.size > MAX_SIZE) {
+      toast.error("Arquivo muito grande. O limite é 10 MB.");
+      return;
+    }
+    setSendingSignedCopy(true);
+    try {
+      const body = new FormData();
+      body.append("file", file);
+      const response = await fetch(`/api/documents/${doc.id}/signature-upload`, {
+        method: "POST",
+        credentials: "include",
+        body,
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.message ?? "Não foi possível enviar o documento.");
+      toast.success("Documento enviado para conferência da equipe.");
+      onUploaded();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Não foi possível enviar o documento.");
+    } finally {
+      setSendingSignedCopy(false);
+      if (signedFileInputRef.current) signedFileInputRef.current.value = "";
+    }
+  }
+
   return (
     <motion.div
       variants={itemUp}
@@ -118,6 +167,11 @@ function DocCard({ doc, onUploaded }: DocCardProps) {
         <div className="flex-1 min-w-0">
           <h3 className="font-bold text-lg leading-tight mb-1">{doc.name}</h3>
           <p className="text-sm text-muted-foreground line-clamp-2">{doc.description}</p>
+          {isSignatureDocument && (
+            <p className="mt-2 text-xs font-semibold text-primary">
+              Assinatura: {signatureLabels[doc.signatureStatus ?? ""] ?? "Aguardando liberação"}
+            </p>
+          )}
         </div>
       </div>
 
@@ -164,6 +218,35 @@ function DocCard({ doc, onUploaded }: DocCardProps) {
             : format(parseISO(doc.createdAt), "dd MMM, yyyy", { locale: ptBR })}
         </span>
         <div className="flex items-center gap-2">
+          {isSignatureDocument
+            && doc.signatureStatus !== "signed"
+            && doc.signatureStatus !== "client_signed_pending_review"
+            && (
+              <>
+                <input
+                  ref={signedFileInputRef}
+                  type="file"
+                  accept=".pdf,application/pdf"
+                  className="hidden"
+                  onChange={(event) => {
+                    const file = event.target.files?.[0];
+                    if (file) void uploadSignedCopy(file);
+                  }}
+                />
+                <button
+                  type="button"
+                  disabled={sendingSignedCopy}
+                  onClick={() => signedFileInputRef.current?.click()}
+                  className="flex items-center gap-1.5 px-3 py-2 bg-secondary hover:bg-white/10 text-foreground text-sm font-bold rounded-xl transition-colors disabled:opacity-50"
+                >
+                  {sendingSignedCopy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
+                  Reenviar assinado
+                </button>
+              </>
+            )}
+          {doc.signatureStatus === "client_signed_pending_review" && (
+            <span className="text-xs text-amber-400">Aguardando conferência da Solo</span>
+          )}
           {isEntrada && (
             <input ref={fileInputRef} type="file" accept={ALLOWED_EXT} className="hidden"
               onChange={(e) => { const file = e.target.files?.[0]; if (file) handleFileSelect(file); }} />
@@ -194,6 +277,24 @@ function DocCard({ doc, onUploaded }: DocCardProps) {
           )}
         </div>
       </div>
+      {isSignatureDocument && doc.signatureStatus === "sent" && doc.signatureDeliveryMode === "whatsapp" && (
+        <div className="mt-4 rounded-xl border border-primary/20 bg-primary/5 p-4 text-sm text-muted-foreground">
+          A Clicksign enviou o link de assinatura pelo WhatsApp cadastrado. Abra a mensagem recebida para assinar.
+          Se não encontrar o aviso, peça ao gestor para reenviar a solicitação.
+        </div>
+      )}
+      {isSignatureDocument && doc.signatureStatus === "sent" && doc.signatureDeliveryMode !== "whatsapp" && (
+        <div className="mt-4 border-t border-border/50 pt-4">
+          <EmbeddedClicksignSignature
+            documentId={doc.id}
+            onSigned={onUploaded}
+          />
+          <p className="mt-3 text-xs leading-relaxed text-muted-foreground">
+            Se a Clicksign mostrar erro 500, feche e tente abrir novamente. Se persistir,
+            baixe o PDF, assine por fora e use “Reenviar assinado”; o gestor confirmará a cópia.
+          </p>
+        </div>
+      )}
     </motion.div>
   );
 }
@@ -227,7 +328,7 @@ function CategorySection({
   IconComponent: React.ComponentType<{ className?: string }>;
   iconBg: string;
   iconColor: string;
-  docs: Document[];
+  docs: ClientDocument[];
   onUploaded: () => void;
 }) {
   const [open, setOpen] = useState(true);
@@ -323,11 +424,11 @@ export default function Documents() {
   }, [queryClient]);
 
   // Group by displayCategory
-  const grouped: Record<string, Document[]> = {};
+  const grouped: Record<string, ClientDocument[]> = {};
   for (const doc of documents) {
     const key = getDisplayCategory(doc);
     if (!grouped[key]) grouped[key] = [];
-    grouped[key].push(doc);
+    grouped[key].push(doc as ClientDocument);
   }
 
   // Show only categories that are visible per sectionVisibility, have live docs, or have static placeholders

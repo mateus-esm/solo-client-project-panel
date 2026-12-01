@@ -34,6 +34,8 @@ interface Document {
   description: string | null;
   fileUrl: string | null;
   uploadedAt: string | null;
+  signatureStatus?: string | null;
+  signatureApplicable?: boolean | null;
 }
 
 interface Service {
@@ -266,13 +268,82 @@ function DocumentsPanel({
     }
   }
 
+  async function setRateioApplicability(document: Document, applicable: boolean) {
+    try {
+      const response = await fetch(
+        `/api/homologacao/projects/${projectId}/documents/${document.id}/applicability`,
+        {
+          method: "PATCH",
+          credentials: "include",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ applicable }),
+        },
+      );
+      if (!response.ok) {
+        const error = await response.json().catch(() => ({}));
+        throw new Error(error.message ?? "Não foi possível atualizar o Rateio.");
+      }
+      onUploaded();
+      queryClient.invalidateQueries({ queryKey: ["homologacao-kanban"] });
+      toast({ title: applicable ? "Rateio marcado como aplicável" : "Rateio marcado como não aplicável" });
+    } catch (error) {
+      toast({
+        title: "Falha ao atualizar o Rateio",
+        description: error instanceof Error ? error.message : "Tente novamente.",
+        variant: "destructive",
+      });
+    }
+  }
+
+  function signatureStatusLabel(doc: Document): string {
+    const status = doc.signatureStatus ?? (doc.fileUrl ? "awaiting_release" : "pending");
+    const labels: Record<string, string> = {
+      pending: "Aguardando anexo",
+      awaiting_release: "Aguardando liberação",
+      preparing: "Preparando assinatura",
+      sent: "Enviado para assinatura",
+      signed: "Assinado",
+      refused: "Recusado",
+      expired: "Expirado",
+      not_applicable: "Não se aplica",
+      client_signed_pending_review: "Reenvio do cliente aguardando conferência",
+    };
+    return labels[status] ?? "Aguardando liberação";
+  }
+
   function DocRow({ doc }: { doc: Document }) {
-    const canUpload = !locked && doc.category !== "entrada" && isHomologacaoWorkflowDocumentName(doc.name);
+    const isRateio = /rateio/i.test(doc.name);
+    const canUpload = !locked
+      && doc.category !== "entrada"
+      && isHomologacaoWorkflowDocumentName(doc.name)
+      && (!isRateio || doc.signatureApplicable === true);
+    const isSignatureDoc = /fsa|art|rateio/i.test(doc.name);
     return (
       <div className="flex items-center justify-between gap-3 bg-background/50 rounded-xl px-4 py-3">
         <div className="min-w-0">
           <p className="text-sm text-foreground truncate">{doc.name}</p>
-          <p className="text-xs text-muted-foreground">{doc.type}</p>
+          <p className="text-xs text-muted-foreground">
+            {isSignatureDoc ? signatureStatusLabel(doc) : doc.type}
+          </p>
+          {isRateio && !locked && (
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <span className="text-[11px] text-muted-foreground">Este projeto usa Rateio?</span>
+              <button
+                type="button"
+                onClick={() => void setRateioApplicability(doc, true)}
+                className={`rounded-md px-2 py-1 text-[11px] ${doc.signatureApplicable === true ? "bg-primary/15 text-primary" : "bg-white/5 text-muted-foreground hover:text-foreground"}`}
+              >
+                Sim
+              </button>
+              <button
+                type="button"
+                onClick={() => void setRateioApplicability(doc, false)}
+                className={`rounded-md px-2 py-1 text-[11px] ${doc.signatureApplicable === false ? "bg-primary/15 text-primary" : "bg-white/5 text-muted-foreground hover:text-foreground"}`}
+              >
+                Não
+              </button>
+            </div>
+          )}
         </div>
         <div className="shrink-0 flex items-center gap-2">
           {doc.fileUrl ? (

@@ -1,11 +1,17 @@
 import { Router, type IRouter } from "express";
+import type { Request } from "express";
 import { db } from "@workspace/db";
-import { projectsTable, notificationsTable, paymentsTable } from "@workspace/db/schema";
-import { eq, and } from "drizzle-orm";
+import { documentsTable, projectsTable, notificationsTable, paymentsTable } from "@workspace/db/schema";
+import { eq, and, or } from "drizzle-orm";
 import { mapJestorStatusToStep, stepCompletionPercent } from "../lib/jestor";
 import { sendWhatsApp, sendEmail, buildPhaseNotification } from "../lib/notifications";
+import { downloadSignedDocument } from "../lib/clicksign";
+import { ObjectStorageService } from "../lib/objectStorage";
+import { autoAdvanceHomologacao } from "../lib/homologacao-workflow";
+import { verifyClicksignWebhookSignature } from "../lib/clicksign-webhook";
 
 const router: IRouter = Router();
+const objectStorage = new ObjectStorageService();
 
 function validateWebhookSecret(req: any, res: any): boolean {
   const secret = process.env.WEBHOOK_SECRET;
@@ -27,6 +33,120 @@ function validateWebhookSecret(req: any, res: any): boolean {
   }
   return true;
 }
+
+router.post("/webhooks/clicksign/signatures", async (req: Request & { rawBody?: Buffer }, res) => {
+  if (!process.env.CLICKSIGN_SANDBOX_WEBHOOK_SECRET) {
+    res.status(503).json({ message: "Webhook sandbox da Clicksign não configurado." });
+    return;
+  }
+  if (!verifyClicksignWebhookSignature(
+    req.rawBody,
+    req.headers["content-hmac"],
+    process.env.CLICKSIGN_SANDBOX_WEBHOOK_SECRET,
+  )) {
+    req.log.warn({
+      contentType: req.headers["content-type"] ?? null,
+      hasRawBody: Boolean(req.rawBody),
+      rawBodyBytes: req.rawBody?.byteLength ?? 0,
+      hasContentHmac: Boolean(req.headers["content-hmac"]),
+    }, "Rejected Clicksign webhook signature");
+    res.status(401).json({ message: "Assinatura do webhook inválida." });
+    return;
+  }
+
+  const payload = req.body as {
+    event?: {
+      name?: string;
+      data?: {
+        envelope?: { key?: string };
+        document?: { key?: string };
+      };
+    };
+    document?: {
+      id?: string;
+      key?: string;
+      envelope_id?: string;
+      envelope?: { key?: string; id?: string };
+    };
+  };
+  const eventName = String(payload.event?.name ?? req.headers.event ?? "").toLowerCase();
+  const clicksignDocumentId = payload.document?.id ?? payload.document?.key ?? payload.event?.data?.document?.key;
+  const envelopeId = payload.document?.envelope?.key
+    ?? payload.document?.envelope?.id
+    ?? payload.document?.envelope_id
+    ?? payload.event?.data?.envelope?.key;
+  const conditions = [
+    ...(clicksignDocumentId ? [eq(documentsTable.clicksignDocumentId, clicksignDocumentId)] : []),
+    ...(envelopeId ? [eq(documentsTable.clicksignEnvelopeId, envelopeId)] : []),
+  ];
+  if (!conditions.length) {
+    res.status(202).json({ ok: true, ignored: true });
+    return;
+  }
+
+  try {
+    const [document] = await db.select().from(documentsTable)
+      .where(or(...conditions)).limit(1);
+    if (!document || !document.signatureStatus) {
+      res.status(202).json({ ok: true, ignored: true });
+      return;
+    }
+    if (document.signatureStatus === "signed") {
+      res.json({ ok: true, duplicate: true });
+      return;
+    }
+
+    if (["refusal", "refused"].includes(eventName)) {
+      await db.update(documentsTable).set({ signatureStatus: "refused" })
+        .where(eq(documentsTable.id, document.id));
+      res.json({ ok: true, signatureStatus: "refused" });
+      return;
+    }
+    if (["deadline", "expired", "cancel"].includes(eventName)) {
+      await db.update(documentsTable).set({ signatureStatus: "expired" })
+        .where(eq(documentsTable.id, document.id));
+      res.json({ ok: true, signatureStatus: "expired" });
+      return;
+    }
+    if (!["document_closed", "auto_close"].includes(eventName)) {
+      res.json({ ok: true, ignored: true });
+      return;
+    }
+    if (!document.clicksignEnvelopeId || !document.clicksignDocumentId) {
+      res.status(409).json({ message: "Documento Clicksign sem os identificadores necessários." });
+      return;
+    }
+
+    const signedPdf = await downloadSignedDocument(document.clicksignEnvelopeId, document.clicksignDocumentId);
+    const uploadURL = await objectStorage.getObjectEntityUploadURL();
+    const signedObjectPath = objectStorage.normalizeObjectEntityPath(uploadURL);
+    const uploaded = await fetch(uploadURL, {
+      method: "PUT",
+      body: signedPdf,
+      headers: { "Content-Type": "application/pdf" },
+    });
+    if (!uploaded.ok) {
+      req.log.error({ status: uploaded.status, documentId: document.id }, "Could not save signed Clicksign document");
+      res.status(502).json({ message: "Não foi possível guardar o PDF assinado." });
+      return;
+    }
+    await db.update(documentsTable).set({
+      fileUrl: `/api/storage${signedObjectPath}`,
+      objectPath: signedObjectPath,
+      signatureOriginalObjectPath: document.signatureOriginalObjectPath ?? document.objectPath,
+      signatureResubmissionObjectPath: null,
+      signatureStatus: "signed",
+      signatureSignedAt: new Date(),
+      uploadedAt: new Date(),
+      type: "available_download",
+    }).where(eq(documentsTable.id, document.id));
+    await autoAdvanceHomologacao(document.projectId);
+    res.json({ ok: true, signatureStatus: "signed" });
+  } catch (err) {
+    req.log.error({ err, eventName }, "Failed to process Clicksign signature webhook");
+    res.status(500).json({ message: "Não foi possível processar o webhook da Clicksign." });
+  }
+});
 
 /**
  * POST /api/webhooks/jestor/project

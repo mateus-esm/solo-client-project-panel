@@ -248,6 +248,12 @@ export interface ProjectDocument {
   fileUrl: string | null;
   uploadedAt: string | null;
   createdAt: string;
+  signatureStatus?: string | null;
+  signatureDeliveryMode?: "portal" | "whatsapp" | null;
+  signatureApplicable?: boolean | null;
+  signatureOriginalObjectPath?: string | null;
+  signatureResubmissionObjectPath?: string | null;
+  clicksignEnvelopeId?: string | null;
 }
 
 /** Uma pessoa que indicou, com todos os negócios que ela trouxe. */

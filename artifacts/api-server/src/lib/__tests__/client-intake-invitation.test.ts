@@ -9,7 +9,13 @@ import {
   vi,
 } from "vitest";
 import express from "express";
-import { buildClientIntakeInviteText, getClientIntakeUrl } from "../messaging";
+import {
+  buildClientIntakeInviteText,
+  buildHomologacaoDocumentUploadedAlert,
+  buildHomologacaoSignatureInviteText,
+  getClientDocumentsUrl,
+  getClientIntakeUrl,
+} from "../messaging";
 import {
   getRetryableClientIntakeRecipients,
   isAllowedClientIntakeDestination,
@@ -213,6 +219,43 @@ describe("client intake invitations", () => {
     expect(getClientIntakeUrl(42)).toBe(
       "https://solopro.soloenergia.com.br/login?next=%2Fclient-intake&projectId=42",
     );
+  });
+
+  it("builds a project-specific link to documents after login", () => {
+    vi.stubEnv("PORTAL_URL", "https://solopro.soloenergia.com.br/");
+
+    expect(getClientDocumentsUrl(42)).toBe(
+      "https://solopro.soloenergia.com.br/login?next=%2Fdocuments&projectId=42",
+    );
+  });
+
+  it("includes the portal signing link in the manager-triggered client message", () => {
+    vi.stubEnv("PORTAL_URL", "https://solopro.soloenergia.com.br");
+
+    const message = buildHomologacaoSignatureInviteText(
+      "Mateus Maia",
+      "FSA — TESTE",
+      39,
+    );
+
+    expect(message).toContain("FSA — TESTE");
+    expect(message).toContain(
+      "https://solopro.soloenergia.com.br/login?next=%2Fdocuments&projectId=39",
+    );
+  });
+
+  it("sends the ERP manager to the project review page from the group alert", () => {
+    vi.stubEnv("PORTAL_URL", "https://solopro.soloenergia.com.br");
+
+    const alert = buildHomologacaoDocumentUploadedAlert(
+      "Mateus Maia",
+      "FSA — TESTE",
+      39,
+    );
+
+    expect(alert).toContain("aguardando revisão");
+    expect(alert).toContain("FSA — TESTE");
+    expect(alert).toContain("https://solopro.soloenergia.com.br/interno/projetos/39");
   });
 
   it("sends the client directly to the form instead of the client panel", () => {

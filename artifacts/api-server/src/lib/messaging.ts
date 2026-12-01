@@ -230,6 +230,32 @@ export function getClientIntakeUrl(projectId: number): string {
   return `${getPortalUrl()}/login?next=%2Fclient-intake&projectId=${projectId}`;
 }
 
+export function getClientDocumentsUrl(projectId: number): string {
+  return `${getPortalUrl()}/login?next=%2Fdocuments&projectId=${projectId}`;
+}
+
+export function getHomologacaoProjectUrl(projectId: number): string {
+  return `${getPortalUrl()}/interno/projetos/${projectId}`;
+}
+
+export function buildHomologacaoDocumentUploadedAlert(
+  clientName: string,
+  documentName: string,
+  projectId: number,
+): string {
+  const projectLabel = clientName.trim() || `Projeto #${projectId}`;
+  return `Documento de homologação anexado e aguardando revisão.\nProjeto: ${projectLabel} (#${projectId})\nDocumento: ${documentName}\n\nRevise e libere ao cliente no ERP: ${getHomologacaoProjectUrl(projectId)}`;
+}
+
+export function buildHomologacaoSignatureInviteText(
+  clientName: string,
+  documentName: string,
+  projectId: number,
+): string {
+  const firstName = clientName.trim().split(/\s+/)[0] || "Olá";
+  return `Olá, ${firstName}! ☀️\n\nO documento *${documentName}* está liberado para assinatura.\n\nAcesse o Portal do Cliente: ${getClientDocumentsUrl(projectId)}\n\nEntre com seu e-mail cadastrado e siga as instruções para assinar.\n\n— Equipe Solo Energia`;
+}
+
 export function buildClientIntakeInviteText(clientName: string, projectId: number): string {
   const firstName = clientName.split(" ")[0];
   const intakeUrl = getClientIntakeUrl(projectId);

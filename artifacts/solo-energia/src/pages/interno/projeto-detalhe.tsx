@@ -394,6 +394,235 @@ function ClientIntakePanel({
   );
 }
 
+function SignatureDocumentRow({
+  projectId,
+  document,
+  invalidateKey,
+}: {
+  projectId: number;
+  document: ProjectDocument;
+  invalidateKey: unknown[];
+}) {
+  const { toast } = useToast();
+  const queryClient = useQueryClient();
+  const status = document.signatureStatus ?? (document.fileUrl ? "awaiting_release" : "pending");
+  const labels: Record<string, string> = {
+    pending: "Aguardando anexo do técnico",
+    awaiting_release: "Aguardando liberação",
+    preparing: "Preparando envelope",
+    sent: "Enviado para assinatura",
+    signed: "Assinado",
+    refused: "Recusado",
+    expired: "Expirado",
+    not_applicable: "Não se aplica",
+    client_signed_pending_review: "Reenvio do cliente aguardando conferência",
+  };
+  const release = useMutation({
+    mutationFn: () => api.post<{ clientNoticeSent: boolean; clientNoticeError?: string }>(
+      `/internal/projects/${projectId}/documents/${document.id}/release`,
+      {},
+    ),
+    onSuccess: (result) => {
+      queryClient.invalidateQueries({ queryKey: invalidateKey });
+      toast(result.clientNoticeSent
+        ? {
+            title: "Documento liberado e link enviado",
+            description: "O cliente recebeu o acesso à assinatura pelo WhatsApp.",
+          }
+        : {
+            title: "Envelope criado, mas o aviso falhou",
+            description: result.clientNoticeError ?? "Confira o telefone cadastrado antes de reenviar.",
+            variant: "destructive",
+          });
+    },
+    onError: (err: Error) =>
+      toast({ title: "Não foi possível liberar", description: err.message, variant: "destructive" }),
+  });
+  const switchToWhatsapp = useMutation({
+    mutationFn: () => api.post<{ whatsappNoticeSent: boolean; whatsappNoticeError?: string }>(
+      `/internal/projects/${projectId}/documents/${document.id}/fallback-whatsapp`,
+      {},
+    ),
+    onSuccess: (result) => {
+      queryClient.invalidateQueries({ queryKey: invalidateKey });
+      toast(result.whatsappNoticeSent
+        ? {
+            title: "Solicitação enviada pelo WhatsApp da Clicksign",
+            description: "O cliente receberá o link de assinatura no WhatsApp cadastrado.",
+          }
+        : {
+            title: "Envelope criado, mas o aviso falhou",
+            description: result.whatsappNoticeError ?? "Use o botão de reenvio para tentar novamente.",
+            variant: "destructive",
+          });
+    },
+    onError: (err: Error) =>
+      toast({ title: "Não foi possível trocar o canal", description: err.message, variant: "destructive" }),
+  });
+  const resendWhatsapp = useMutation({
+    mutationFn: () => api.post(
+      `/internal/projects/${projectId}/documents/${document.id}/resend-whatsapp`,
+      {},
+    ),
+    onSuccess: () => toast({ title: "Solicitação reenviada pelo WhatsApp da Clicksign" }),
+    onError: (err: Error) =>
+      toast({ title: "Não foi possível reenviar", description: err.message, variant: "destructive" }),
+  });
+  const confirmManual = useMutation({
+    mutationFn: () => api.post(
+      `/internal/projects/${projectId}/documents/${document.id}/confirm-manual`,
+      {},
+    ),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: invalidateKey });
+      queryClient.invalidateQueries({ queryKey: ["homologacao-kanban"] });
+      toast({ title: "Assinatura confirmada", description: "A versão assinada foi publicada nos portais." });
+    },
+    onError: (err: Error) =>
+      toast({ title: "Não foi possível confirmar", description: err.message, variant: "destructive" }),
+  });
+  const markNotApplicable = useMutation({
+    mutationFn: () => api.post(
+      `/internal/projects/${projectId}/documents/${document.id}/mark-not-applicable`,
+      {},
+    ),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: invalidateKey });
+      queryClient.invalidateQueries({ queryKey: ["homologacao-kanban"] });
+      toast({ title: "Rateio marcado como não aplicável" });
+    },
+    onError: (err: Error) =>
+      toast({ title: "Não foi possível atualizar o Rateio", description: err.message, variant: "destructive" }),
+  });
+  const canRelease = Boolean(document.fileUrl)
+    && ["awaiting_release", "refused", "expired"].includes(status)
+    && document.signatureApplicable !== false;
+
+  return (
+    <div className="rounded-2xl border border-white/5 bg-background/50 p-4">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div className="min-w-0">
+          <p className="text-sm font-semibold text-foreground">{document.name}</p>
+          <p className="mt-1 text-xs text-muted-foreground">{labels[status] ?? "Aguardando liberação"}</p>
+          {status === "sent" && (
+            <p className="mt-1 text-[11px] text-muted-foreground">
+              Canal: {document.signatureDeliveryMode === "whatsapp" ? "WhatsApp direto da Clicksign" : "portal do cliente"}
+            </p>
+          )}
+          {document.signatureApplicable != null && /rateio/i.test(document.name) && (
+            <p className="mt-1 text-[11px] text-muted-foreground">
+              {document.signatureApplicable ? "Rateio aplicável" : "Rateio não aplicável"}
+            </p>
+          )}
+          {document.clicksignEnvelopeId && (
+            <p className="mt-1 text-[11px] text-muted-foreground">Envelope Clicksign: {document.clicksignEnvelopeId}</p>
+          )}
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {document.fileUrl && (
+            <a href={document.fileUrl} target="_blank" rel="noreferrer" className="text-xs text-primary hover:underline">
+              Abrir documento
+            </a>
+          )}
+          {document.signatureOriginalObjectPath && (
+            <a
+              href={`/api/storage${document.signatureOriginalObjectPath}`}
+              target="_blank"
+              rel="noreferrer"
+              className="text-xs text-muted-foreground hover:text-foreground"
+            >
+              Original para auditoria
+            </a>
+          )}
+          {document.signatureResubmissionObjectPath && (
+            <a
+              href={`/api/storage${document.signatureResubmissionObjectPath}`}
+              target="_blank"
+              rel="noreferrer"
+              className="text-xs text-primary hover:underline"
+            >
+              Conferir reenvio
+            </a>
+          )}
+          {canRelease && (
+            <Button size="sm" disabled={release.isPending} onClick={() => release.mutate()}>
+              {release.isPending ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : null}
+              Liberar e enviar link
+            </Button>
+          )}
+          {status === "sent" && document.signatureDeliveryMode !== "whatsapp" && (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={switchToWhatsapp.isPending}
+              onClick={() => {
+                if (window.confirm(
+                  "A solicitação atual será cancelada na Clicksign e uma nova será enviada ao cliente pelo WhatsApp. Continuar?",
+                )) {
+                  switchToWhatsapp.mutate();
+                }
+              }}
+            >
+              {switchToWhatsapp.isPending ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : null}
+              Usar WhatsApp como alternativa
+            </Button>
+          )}
+          {status === "sent" && document.signatureDeliveryMode === "whatsapp" && (
+            <Button size="sm" variant="outline" disabled={resendWhatsapp.isPending} onClick={() => resendWhatsapp.mutate()}>
+              {resendWhatsapp.isPending ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : null}
+              Reenviar pelo WhatsApp
+            </Button>
+          )}
+          {status === "client_signed_pending_review" && (
+            <Button size="sm" disabled={confirmManual.isPending} onClick={() => confirmManual.mutate()}>
+              {confirmManual.isPending ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : null}
+              Confirmar assinatura
+            </Button>
+          )}
+          {/rateio/i.test(document.name) && !["sent", "signed", "client_signed_pending_review", "not_applicable"].includes(status) && (
+            <Button size="sm" variant="outline" disabled={markNotApplicable.isPending} onClick={() => markNotApplicable.mutate()}>
+              Marcar não aplicável
+            </Button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function HomologacaoSignaturePanel({
+  projectId,
+  documents,
+  invalidateKey,
+}: {
+  projectId: number;
+  documents: ProjectDocument[];
+  invalidateKey: unknown[];
+}) {
+  const signatureDocuments = documents.filter((document) => /fsa|art|rateio/i.test(document.name));
+  if (!signatureDocuments.length) return null;
+  return (
+    <section className="mb-6 rounded-3xl border border-primary/15 bg-card p-6">
+      <h2 className="flex items-center gap-2 text-sm font-medium text-foreground">
+        <FileCheck2 className="h-4 w-4 text-primary" /> Assinatura de documentos de homologação
+      </h2>
+      <p className="mb-4 mt-1 text-xs text-muted-foreground">
+        Revise o arquivo antes de liberar. Ao liberar, o cliente recebe no WhatsApp o link direto para acessar e assinar no portal.
+      </p>
+      <div className="space-y-2">
+        {signatureDocuments.map((document) => (
+          <SignatureDocumentRow
+            key={document.id}
+            projectId={projectId}
+            document={document}
+            invalidateKey={invalidateKey}
+          />
+        ))}
+      </div>
+    </section>
+  );
+}
+
 export default function ProjetoDetalhePage() {
   const [, params] = useRoute("/interno/projetos/:id");
   const projectId = Number(params?.id);
@@ -603,6 +832,14 @@ export default function ProjetoDetalhePage() {
         retryableRecipients={clientIntakeRetryableRecipients}
         invalidateKey={queryKey}
       />
+
+      {isHomologacaoProject(project) && (
+        <HomologacaoSignaturePanel
+          projectId={project.id}
+          documents={documents}
+          invalidateKey={queryKey}
+        />
+      )}
 
       <FinanceiroSection project={project} invalidateKey={queryKey} />
 

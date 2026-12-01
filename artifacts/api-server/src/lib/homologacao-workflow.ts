@@ -36,7 +36,7 @@ export type HomologacaoWorkflowView = typeof homologacaoProcessosTable.$inferSel
 
 type ProjectChecklistContext = {
   project?: Pick<typeof projectsTable.$inferSelect, "stage" | "dataDePagamento" | "dataDeFechamento">;
-  documents: Array<Pick<typeof documentsTable.$inferSelect, "name" | "type" | "description" | "fileUrl">>;
+  documents: Array<Pick<typeof documentsTable.$inferSelect, "name" | "type" | "description" | "fileUrl" | "signatureStatus" | "signatureApplicable">>;
   intakeData?: Record<string, unknown> | null;
   plant?: Pick<typeof plantsTable.$inferSelect, "dataAtivacao" | "status">;
   payments: Array<Pick<typeof paymentsTable.$inferSelect, "status">>;
@@ -65,6 +65,7 @@ function evaluateProcessChecklist(
   const projectPaid = payments.length > 0
     ? payments.every((payment) => ["paid", "pago"].includes(payment.status.toLocaleLowerCase("pt-BR")))
     : Boolean(project?.dataDePagamento);
+  const rateioDocument = documents.find((document) => /rateio/i.test(document.name));
   return evaluateHomologacaoStageChecklist(stage, {
     documents,
     numeroSolicitacao: process?.numeroSolicitacao,
@@ -79,10 +80,7 @@ function evaluateProcessChecklist(
     projectActive,
     projectCompleted: project?.stage === "concluido" || Boolean(project?.dataDeFechamento),
     projectPaid,
-    rateioApplicable: Boolean(
-      typeof intakeData?.numeroUnidadeRateio === "string"
-      && intakeData.numeroUnidadeRateio.trim(),
-    ),
+    rateioApplicable: rateioDocument?.signatureApplicable ?? null,
   });
 }
 
@@ -106,6 +104,8 @@ export async function getHomologacaoStageChecklist(
       type: documentsTable.type,
       description: documentsTable.description,
       fileUrl: documentsTable.fileUrl,
+      signatureStatus: documentsTable.signatureStatus,
+      signatureApplicable: documentsTable.signatureApplicable,
     }).from(documentsTable).where(eq(documentsTable.projectId, projectId)),
     db.select({ data: clientIntakeSubmissionsTable.data })
       .from(clientIntakeSubmissionsTable)
@@ -254,6 +254,8 @@ export async function getHomologacaoWorkflowViews(
       type: documentsTable.type,
       description: documentsTable.description,
       fileUrl: documentsTable.fileUrl,
+      signatureStatus: documentsTable.signatureStatus,
+      signatureApplicable: documentsTable.signatureApplicable,
     }).from(documentsTable).where(inArray(documentsTable.projectId, projectIds)),
     db.select({
       projectId: clientIntakeSubmissionsTable.projectId,

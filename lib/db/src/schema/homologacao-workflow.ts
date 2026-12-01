@@ -53,9 +53,10 @@ export interface HomologacaoStageCriterion {
 export const HOMOLOGACAO_STAGE_CRITERIA: Record<HomologacaoKanbanMainStage, HomologacaoStageCriterion[]> = {
   projeto_eletrico: [{ id: "projeto_anexado", label: "Projeto elétrico anexado" }],
   assinatura_documentos: [
-    { id: "fsa_assinada", label: "FSA anexada e identificada como assinada" },
-    { id: "art_assinada", label: "ART anexada e identificada como assinada" },
-    { id: "rateio_assinado", label: "Rateio anexado e identificado como assinado, quando aplicável" },
+    { id: "fsa_assinada", label: "FSA assinada pelo cliente" },
+    { id: "art_assinada", label: "ART assinada pelo cliente" },
+    { id: "rateio_decidido", label: "Aplicação do Rateio confirmada" },
+    { id: "rateio_assinado", label: "Rateio assinado pelo cliente, quando aplicável" },
   ],
   envio_concessionaria: [
     { id: "solicitacao_registrada", label: "Número da solicitação registrado" },
@@ -86,6 +87,7 @@ export interface HomologacaoDocumentEvidence {
   type: string;
   description: string | null;
   fileUrl: string | null;
+  signatureStatus?: string | null;
 }
 
 export interface HomologacaoCriteriaInput {
@@ -102,7 +104,7 @@ export interface HomologacaoCriteriaInput {
   projectActive?: boolean;
   projectCompleted?: boolean;
   projectPaid?: boolean;
-  rateioApplicable?: boolean;
+  rateioApplicable?: boolean | null;
 }
 
 export interface HomologacaoChecklistItem extends HomologacaoStageCriterion {
@@ -162,7 +164,10 @@ function documentMatches(
   return documents.some((document) => {
     if (!document.fileUrl) return false;
     const text = normalizeText(`${document.name} ${document.type} ${document.description ?? ""}`);
-    return documentPattern.test(text) && (!requireSigned || /\bassinad[oa]s?\b|\bsigned\b/.test(text));
+    const signatureIsComplete = document.signatureStatus != null
+      ? document.signatureStatus === "signed"
+      : /\bassinad[oa]s?\b|\bsigned\b/.test(text);
+    return documentPattern.test(text) && (!requireSigned || signatureIsComplete);
   });
 }
 
@@ -185,6 +190,7 @@ export function evaluateHomologacaoStageChecklist(
       && homologacaoWorkflowDocumentKind(document.name) === "projeto_eletrico"),
     fsa_assinada: documentMatches(input.documents, /\bfsa\b|ficha.{0,30}solicitacao.{0,30}acesso/, true),
     art_assinada: documentMatches(input.documents, /\bart\b|anotacao.{0,30}responsabilidade/, true),
+    rateio_decidido: typeof input.rateioApplicable === "boolean",
     rateio_assinado: input.rateioApplicable === false
       || documentMatches(input.documents, /\brateio\b/, true),
     solicitacao_registrada: Boolean(input.numeroSolicitacao?.trim()),
