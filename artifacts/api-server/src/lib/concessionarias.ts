@@ -33,7 +33,7 @@ export function defaultConcessionariaTrackingLink(
 }
 
 export function ownsConcessionariaDocument(
-  document: { id: number; concessionariaId: number } | null | undefined,
+  document: { id: number; concessionariaId: number | null } | null | undefined,
   concessionariaId: number,
   documentId: number,
 ): boolean {

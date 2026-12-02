@@ -96,6 +96,7 @@ describe("concessionaria document indexing and literal search", () => {
       concessionaria: "Distribuidora CE",
       title: "Norma de acesso",
       name: "norma.pdf",
+      sourceUrl: null,
       pageNumber: 12,
       content: "O inversor deve atender ao requisito técnico.",
       versionLabel: "Rev. 2",
@@ -104,18 +105,19 @@ describe("concessionaria document indexing and literal search", () => {
     const queryBuilder = {
       from: vi.fn().mockReturnThis(),
       innerJoin: vi.fn().mockReturnThis(),
+      leftJoin: vi.fn().mockReturnThis(),
       where: vi.fn().mockReturnThis(),
       orderBy: vi.fn().mockReturnThis(),
       limit: vi.fn().mockResolvedValue(rows),
     };
     dbMock.select
-      .mockReturnValueOnce(queryBuilder)
-      .mockReturnValueOnce({ from: vi.fn().mockResolvedValue([{ indexStatus: "indexed" }, { indexStatus: "no_text" }]) });
+      .mockReturnValueOnce({ from: vi.fn().mockResolvedValue([{ indexStatus: "indexed" }, { indexStatus: "no_text" }]) })
+      .mockReturnValueOnce(queryBuilder);
 
     const result = await searchConcessionariaNorms("inversor");
     expect(queryBuilder.from).toHaveBeenCalledWith(concessionariaDocumentPagesTable);
     expect(queryBuilder.innerJoin).toHaveBeenNthCalledWith(1, concessionariaDocumentsTable, expect.anything());
-    expect(queryBuilder.innerJoin).toHaveBeenNthCalledWith(2, concessionariasTable, expect.anything());
+    expect(queryBuilder.leftJoin).toHaveBeenCalledWith(concessionariasTable, expect.anything());
     expect(result.matches[0]).toMatchObject({
       documentId: 21,
       pageNumber: 12,
@@ -123,5 +125,67 @@ describe("concessionaria document indexing and literal search", () => {
       excerpt: "O inversor deve atender ao requisito técnico.",
     });
     expect(result.summary).toMatchObject({ indexed: 1, noText: 1 });
+  });
+
+  it("limits ANEEL searches and status summaries to unassigned general documents", async () => {
+    const queryBuilder = {
+      from: vi.fn().mockReturnThis(),
+      innerJoin: vi.fn().mockReturnThis(),
+      leftJoin: vi.fn().mockReturnThis(),
+      where: vi.fn().mockReturnThis(),
+      orderBy: vi.fn().mockReturnThis(),
+      limit: vi.fn().mockResolvedValue([{
+        documentId: 31,
+        concessionariaId: null,
+        concessionaria: "ANEEL",
+        title: "Resolução normativa",
+        name: "resolucao.pdf",
+        sourceUrl: "https://www.gov.br/aneel/resolucao",
+        pageNumber: 3,
+        content: "Regras gerais para conexão.",
+        versionLabel: "2026",
+        referenceDate: "2026-01-15",
+      }]),
+    };
+    const statusBuilder = {
+      from: vi.fn().mockReturnThis(),
+      where: vi.fn().mockResolvedValue([{ indexStatus: "indexed" }]),
+    };
+    dbMock.select.mockReturnValueOnce(statusBuilder).mockReturnValueOnce(queryBuilder);
+
+    const result = await searchConcessionariaNorms("conexão", { type: "aneel" });
+    expect(queryBuilder.leftJoin).toHaveBeenCalledWith(concessionariasTable, expect.anything());
+    expect(queryBuilder.where).toHaveBeenCalledWith(expect.anything());
+    expect(statusBuilder.where).toHaveBeenCalledWith(expect.anything());
+    expect(result.matches[0]).toMatchObject({
+      documentId: 31,
+      concessionariaId: null,
+      concessionaria: "ANEEL",
+      sourceUrl: "https://www.gov.br/aneel/resolucao",
+      pageNumber: 3,
+    });
+    expect(result.summary.indexed).toBe(1);
+  });
+
+  it("applies a selected concessionaria id to search and document status counts", async () => {
+    const queryBuilder = {
+      from: vi.fn().mockReturnThis(),
+      innerJoin: vi.fn().mockReturnThis(),
+      leftJoin: vi.fn().mockReturnThis(),
+      where: vi.fn().mockReturnThis(),
+      orderBy: vi.fn().mockReturnThis(),
+      limit: vi.fn().mockResolvedValue([]),
+    };
+    const statusBuilder = {
+      from: vi.fn().mockReturnThis(),
+      where: vi.fn().mockResolvedValue([{ indexStatus: "pending" }]),
+    };
+    dbMock.select.mockReturnValueOnce(statusBuilder).mockReturnValueOnce(queryBuilder);
+
+    const result = await searchConcessionariaNorms("inversor", { type: "concessionaria", id: 4 });
+    expect(queryBuilder.where).toHaveBeenCalledWith(expect.anything());
+    expect(statusBuilder.where).toHaveBeenCalledWith(expect.anything());
+    expect(result.matches).toEqual([]);
+    expect(result.summary.pending).toBe(1);
   });
 });

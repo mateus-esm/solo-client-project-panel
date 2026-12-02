@@ -1,4 +1,4 @@
-import { and, asc, eq, sql } from "drizzle-orm";
+import { and, asc, eq, isNull, sql, type SQL } from "drizzle-orm";
 import { db } from "@workspace/db";
 import {
   concessionariaDocumentPagesTable,
@@ -13,10 +13,11 @@ const MAX_SEARCH_RESULTS = 30;
 
 export type NormSearchMatch = {
   documentId: number;
-  concessionariaId: number;
+  concessionariaId: number | null;
   concessionaria: string;
   title: string;
   name: string;
+  sourceUrl?: string | null;
   pageNumber: number;
   versionLabel: string | null;
   referenceDate: string | null;
@@ -24,6 +25,16 @@ export type NormSearchMatch = {
 };
 
 export type NormIndexStatus = "indexed" | "no_text" | "not_supported" | "failed" | "pending" | "indexing";
+export type NormSearchScope =
+  | { type: "all" }
+  | { type: "aneel" }
+  | { type: "concessionaria"; id: number };
+
+function scopeCondition(scope: NormSearchScope): SQL | undefined {
+  if (scope.type === "aneel") return isNull(concessionariaDocumentsTable.concessionariaId);
+  if (scope.type === "concessionaria") return eq(concessionariaDocumentsTable.concessionariaId, scope.id);
+  return undefined;
+}
 
 export async function indexConcessionariaDocument(documentId: number): Promise<NormIndexStatus | null> {
   const [document] = await db.select({
@@ -89,14 +100,24 @@ export async function indexConcessionariaDocument(documentId: number): Promise<N
   }
 }
 
-export async function searchConcessionariaNorms(query: string) {
+export async function searchConcessionariaNorms(query: string, scope: NormSearchScope = { type: "all" }) {
+  const selectedScope = scopeCondition(scope);
+  const conditions = [
+    eq(concessionariaDocumentsTable.indexStatus, "indexed"),
+    sql`position(lower(${query}) in lower(${concessionariaDocumentPagesTable.content})) > 0`,
+    ...(selectedScope ? [selectedScope] : []),
+  ];
+  const statusQueryBuilder = db.select({ indexStatus: concessionariaDocumentsTable.indexStatus })
+    .from(concessionariaDocumentsTable);
+  const statusQuery = selectedScope ? statusQueryBuilder.where(selectedScope) : statusQueryBuilder;
   const [rows, statuses] = await Promise.all([
     db.select({
       documentId: concessionariaDocumentsTable.id,
-      concessionariaId: concessionariasTable.id,
-      concessionaria: concessionariasTable.name,
+      concessionariaId: concessionariaDocumentsTable.concessionariaId,
+      concessionaria: sql<string>`coalesce(${concessionariasTable.name}, 'ANEEL')`,
       title: concessionariaDocumentsTable.title,
       name: concessionariaDocumentsTable.name,
+      sourceUrl: concessionariaDocumentsTable.sourceUrl,
       pageNumber: concessionariaDocumentPagesTable.pageNumber,
       content: concessionariaDocumentPagesTable.content,
       versionLabel: concessionariaDocumentsTable.versionLabel,
@@ -106,22 +127,18 @@ export async function searchConcessionariaNorms(query: string) {
         concessionariaDocumentsTable,
         eq(concessionariaDocumentPagesTable.documentId, concessionariaDocumentsTable.id),
       )
-      .innerJoin(
+      .leftJoin(
         concessionariasTable,
         eq(concessionariaDocumentsTable.concessionariaId, concessionariasTable.id),
       )
-      .where(and(
-        eq(concessionariaDocumentsTable.indexStatus, "indexed"),
-        sql`position(lower(${query}) in lower(${concessionariaDocumentPagesTable.content})) > 0`,
-      ))
+      .where(and(...conditions))
       .orderBy(
         sql`${concessionariaDocumentsTable.referenceDate} DESC NULLS LAST`,
         asc(concessionariaDocumentsTable.id),
         asc(concessionariaDocumentPagesTable.pageNumber),
       )
       .limit(MAX_SEARCH_RESULTS),
-    db.select({ indexStatus: concessionariaDocumentsTable.indexStatus })
-      .from(concessionariaDocumentsTable),
+    statusQuery,
   ]);
 
   const summary = {
@@ -147,6 +164,7 @@ export async function searchConcessionariaNorms(query: string) {
     concessionaria: row.concessionaria,
     title: row.title,
     name: row.name,
+    sourceUrl: row.sourceUrl,
     pageNumber: row.pageNumber,
     versionLabel: row.versionLabel,
     referenceDate: row.referenceDate,

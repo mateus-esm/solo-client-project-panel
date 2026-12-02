@@ -1,8 +1,10 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Building2, ExternalLink, FileText, Pencil, Plus, Save, Trash2, Upload, X } from "lucide-react";
+import { Building2, ExternalLink, FileText, Pencil, Plus, Save, Search, Trash2, X } from "lucide-react";
 import { InternalLayout } from "@/components/internal-layout";
 import { ConcessionariaNormSearch } from "@/components/concessionaria-norm-search";
+import { ConcessionariaDocumentBatchUploader } from "@/components/concessionaria-document-batch-uploader";
+import { ConcessionariaAneelDocuments } from "@/components/concessionaria-aneel-documents";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -59,22 +61,46 @@ function ConcessionariaEditor({
 }) {
   const [draft, setDraft] = useState<Draft>(value);
   const [documents, setDocuments] = useState<ConcessionariaDocument[]>(initialDocuments);
-  const [referenceFile, setReferenceFile] = useState<File | null>(null);
-  const [referenceTitle, setReferenceTitle] = useState("");
-  const [referenceSourceUrl, setReferenceSourceUrl] = useState("");
-  const [referenceVersion, setReferenceVersion] = useState("");
-  const [referenceDate, setReferenceDate] = useState("");
+  const [pastedLinksText, setPastedLinksText] = useState("");
   const [savingError, setSavingError] = useState("");
   const queryClient = useQueryClient();
   const { toast } = useToast();
+  const pastedLines = pastedLinksText.split(/\r?\n/).map((line, index) => ({ line: line.trim(), index }))
+    .filter(({ line }) => line.length > 0);
+  const parsedPastedLinks = pastedLines.flatMap(({ line }) => {
+    const separator = line.indexOf("|");
+    if (separator < 0) return [];
+    const label = line.slice(0, separator).trim();
+    const url = line.slice(separator + 1).trim();
+    return label && url ? [{ label, url }] : [];
+  });
+  const invalidPastedLinks = pastedLines.filter(({ line }) => {
+    const separator = line.indexOf("|");
+    if (separator < 0) return true;
+    const label = line.slice(0, separator).trim();
+    const url = line.slice(separator + 1).trim();
+    if (!label || !url) return true;
+    try {
+      return !["http:", "https:"].includes(new URL(url).protocol);
+    } catch {
+      return true;
+    }
+  });
   const save = useMutation({
-    mutationFn: async () => {
+    mutationFn: async (extraLinks: LinkItem[]) => {
+      const links = [...draft.links, ...extraLinks]
+        .filter((link) => link.label.trim() || link.url.trim());
+      const contacts = draft.contacts.filter((contact) =>
+        [contact.name, contact.role, contact.phone, contact.email, contact.notes].some((field) => field?.trim()),
+      );
       const payload = {
         ...draft,
         name: draft.name.trim(),
         state: draft.state.trim().toUpperCase(),
         trackingUrl: draft.trackingUrl?.trim() || null,
         portalUrl: draft.portalUrl?.trim() || null,
+        links,
+        contacts,
       };
       return savedId
         ? api.patch<Concessionaria>(`/internal/concessionarias/${savedId}`, payload)
@@ -87,37 +113,6 @@ function ConcessionariaEditor({
       onSaved(row);
     },
     onError: (error: Error) => setSavingError(error.message),
-  });
-  const uploadDocument = useMutation({
-    mutationFn: async () => {
-      if (!savedId) throw new Error("Salve a concessionária antes de anexar documentos.");
-      if (!referenceFile || !referenceTitle.trim()) throw new Error("Informe um título e selecione um arquivo.");
-      const body = new FormData();
-      body.append("file", referenceFile);
-      body.append("title", referenceTitle.trim());
-      body.append("sourceUrl", referenceSourceUrl.trim());
-      body.append("versionLabel", referenceVersion.trim());
-      body.append("referenceDate", referenceDate);
-      const response = await fetch(`/api/internal/concessionarias/${savedId}/documents`, {
-        method: "POST",
-        credentials: "include",
-        body,
-      });
-      const result = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(result.message ?? "Não foi possível enviar o documento");
-      return result as ConcessionariaDocument;
-    },
-    onSuccess: (document) => {
-      setDocuments((items) => [...items, document]);
-      setReferenceFile(null);
-      setReferenceTitle("");
-      setReferenceSourceUrl("");
-      setReferenceVersion("");
-      setReferenceDate("");
-      void queryClient.invalidateQueries({ queryKey: ["internal-concessionarias"] });
-      toast({ title: "Documento anexado" });
-    },
-    onError: (error: Error) => toast({ title: "Falha no envio", description: error.message, variant: "destructive" }),
   });
   const deleteDocument = useMutation({
     mutationFn: (documentId: number) => api.del(`/internal/concessionarias/${savedId}/documents/${documentId}`),
@@ -177,6 +172,50 @@ function ConcessionariaEditor({
     onError: (error: Error) => toast({ title: "Falha na substituição", description: error.message, variant: "destructive" }),
   });
 
+  function validateAndSave() {
+    if (invalidPastedLinks.length > 0) {
+      setSavingError(`Corrija os links colados nas linhas ${invalidPastedLinks.map((item) => item.index + 1).join(", ")}. Use Nome | URL.`);
+      return;
+    }
+    const incompleteLink = draft.links.findIndex((link) => {
+      if (!link.label.trim() && !link.url.trim()) return false;
+      if (!link.label.trim() || !link.url.trim()) return true;
+      try {
+        return !["http:", "https:"].includes(new URL(link.url.trim()).protocol);
+      } catch {
+        return true;
+      }
+    });
+    if (incompleteLink >= 0) {
+      setSavingError(`Corrija o link ${incompleteLink + 1}: informe nome e URL começando com http:// ou https://.`);
+      return;
+    }
+    const incompleteContact = draft.contacts.findIndex((contact) => {
+      const hasValues = [contact.name, contact.role, contact.phone, contact.email, contact.notes].some((field) => field?.trim());
+      return hasValues && (
+        !contact.name.trim() ||
+        (!!contact.email?.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contact.email.trim())) ||
+        (!!contact.phone?.trim() && contact.phone.replace(/\D/g, "").length < 8)
+      );
+    });
+    if (incompleteContact >= 0) {
+      setSavingError(`Corrija o contato ${incompleteContact + 1}: informe o nome e um e-mail válido quando preenchido.`);
+      return;
+    }
+    for (const [label, value] of [["Link de acompanhamento", draft.trackingUrl], ["Portal de acesso", draft.portalUrl]] as const) {
+      if (value?.trim()) {
+        try {
+          if (!["http:", "https:"].includes(new URL(value.trim()).protocol)) throw new Error();
+        } catch {
+          setSavingError(`${label}: informe uma URL válida começando com http:// ou https://.`);
+          return;
+        }
+      }
+    }
+    setSavingError("");
+    save.mutate(parsedPastedLinks);
+  }
+
   return (
     <section className="rounded-2xl border border-white/10 bg-card p-5 space-y-5" data-testid="panel-concessionaria-editor">
       <div className="flex items-center justify-between gap-3">
@@ -218,6 +257,29 @@ function ConcessionariaEditor({
             <Button variant="ghost" size="icon" aria-label="Remover link" onClick={() => setDraft({ ...draft, links: draft.links.filter((_, i) => i !== index) })} data-testid={`button-remove-concessionaria-link-${index}`}><Trash2 /></Button>
           </div>
         ))}
+        <label className="block space-y-1.5">
+          <Label>Colar vários links</Label>
+          <textarea
+            value={pastedLinksText}
+            onChange={(event) => setPastedLinksText(event.target.value)}
+            placeholder={"Acesso à norma | https://exemplo.com/norma.pdf\nPortal de solicitação | https://exemplo.com/portal"}
+            rows={3}
+            className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground"
+            aria-label="Links em linhas Nome | URL"
+            data-testid="textarea-concessionaria-links-batch"
+          />
+          <p className="text-xs text-muted-foreground">Revise as linhas abaixo. As linhas vazias serão ignoradas.</p>
+          {pastedLines.length > 0 && (
+            <ul className="space-y-1 text-xs">
+              {pastedLines.map(({ line, index }) => {
+                const issue = invalidPastedLinks.some((item) => item.index === index);
+                return <li key={index} className={issue ? "text-destructive" : "text-muted-foreground"}>
+                  Linha {index + 1}: {line} {issue ? "— corrija para Nome | URL válida" : "— pronta para salvar"}
+                </li>;
+              })}
+            </ul>
+          )}
+        </label>
       </div>
 
       <div className="space-y-3">
@@ -250,44 +312,15 @@ function ConcessionariaEditor({
           </div>
         </div>
         {!savedId && <p className="text-xs text-muted-foreground">Salve o cadastro antes de anexar documentos.</p>}
-        <div className="grid gap-3 sm:grid-cols-2">
-          <label className="space-y-1.5 sm:col-span-2">
-            <Label>Título da referência *</Label>
-            <Input value={referenceTitle} onChange={(e) => setReferenceTitle(e.target.value)} placeholder="Ex.: Norma de acesso à geração distribuída" maxLength={180} data-testid="input-concessionaria-document-title" />
-          </label>
-          <label className="space-y-1.5 sm:col-span-2">
-            <Label>Link oficial de origem</Label>
-            <Input type="url" value={referenceSourceUrl} onChange={(e) => setReferenceSourceUrl(e.target.value)} placeholder="https://..." data-testid="input-concessionaria-document-source" />
-          </label>
-          <label className="space-y-1.5">
-            <Label>Versão</Label>
-            <Input value={referenceVersion} onChange={(e) => setReferenceVersion(e.target.value)} placeholder="Ex.: Revisão 3" maxLength={100} data-testid="input-concessionaria-document-version" />
-          </label>
-          <label className="space-y-1.5">
-            <Label>Data da referência</Label>
-            <Input type="date" value={referenceDate} onChange={(e) => setReferenceDate(e.target.value)} data-testid="input-concessionaria-document-date" />
-          </label>
-          <label className="flex min-h-10 cursor-pointer items-center gap-2 rounded-md border border-white/10 px-3 py-2 text-xs hover:bg-white/5 sm:col-span-2">
-            <Upload className="h-4 w-4" />
-            {referenceFile?.name ?? "Escolher PDF ou imagem"}
-            <input type="file" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png" className="sr-only" disabled={!savedId || uploadDocument.isPending} onChange={(e) => {
-              setReferenceFile(e.target.files?.[0] ?? null);
-              e.currentTarget.value = "";
-            }} data-testid="input-upload-concessionaria-document" />
-          </label>
-          <div className="sm:col-span-2">
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={!savedId || !referenceFile || !referenceTitle.trim() || uploadDocument.isPending}
-              onClick={() => uploadDocument.mutate()}
-              data-testid="button-save-concessionaria-document"
-            >
-              <Upload className="h-4 w-4" />
-              {uploadDocument.isPending ? "Enviando…" : "Anexar referência"}
-            </Button>
-          </div>
-        </div>
+        <ConcessionariaDocumentBatchUploader
+          endpointBase={`/api/internal/concessionarias/${savedId ?? 0}/documents`}
+          disabled={!savedId}
+          onUploaded={(document) => {
+            setDocuments((items) => items.some((item) => item.id === document.id) ? items : [...items, document]);
+            void queryClient.invalidateQueries({ queryKey: ["internal-concessionarias"] });
+            toast({ title: "Documento anexado", description: document.title });
+          }}
+        />
         {[...documents].map((document) => (
           <div key={document.id} className="flex items-center justify-between gap-2 rounded-lg bg-background/50 px-3 py-2" data-testid={`row-concessionaria-document-${document.id}`}>
             <div className="min-w-0">
@@ -337,7 +370,7 @@ function ConcessionariaEditor({
       {savingError && <p role="alert" className="text-sm text-destructive" data-testid="status-concessionaria-error">{savingError}</p>}
       <div className="flex justify-end gap-2">
         <Button variant="outline" onClick={onCancel} data-testid="button-cancel-concessionaria">Cancelar</Button>
-        <Button disabled={save.isPending || !draft.name.trim() || draft.state.trim().length !== 2} onClick={() => save.mutate()} data-testid="button-save-concessionaria">
+        <Button disabled={save.isPending || !draft.name.trim() || draft.state.trim().length !== 2} onClick={validateAndSave} data-testid="button-save-concessionaria">
           <Save /> {save.isPending ? "Salvando…" : "Salvar"}
         </Button>
       </div>
@@ -350,6 +383,7 @@ export default function ConcessionariasPage() {
   const { toast } = useToast();
   const [editing, setEditing] = useState<Concessionaria | null>(null);
   const [creating, setCreating] = useState(false);
+  const [searchingConcessionariaId, setSearchingConcessionariaId] = useState<number | null>(null);
   const { data = [], isLoading, isError, refetch } = useQuery<Concessionaria[]>({
     queryKey: ["internal-concessionarias"],
     queryFn: () => api.get<Concessionaria[]>("/internal/concessionarias"),
@@ -377,7 +411,9 @@ export default function ConcessionariasPage() {
       <ConcessionariaNormSearch
         searchEndpoint="/api/internal/concessionarias/normas/search"
         answerEndpoint="/api/internal/concessionarias/normas/answer"
+        concessionarias={data}
       />
+      <ConcessionariaAneelDocuments />
 
       {(creating || editing) && (
         <div className="mb-6">
@@ -432,6 +468,38 @@ export default function ConcessionariasPage() {
                 {row.portalUrl && <a className="flex items-center gap-2 text-primary hover:underline" href={row.portalUrl} target="_blank" rel="noreferrer"><ExternalLink className="h-4 w-4" /> Portal de acesso</a>}
                 {row.links?.map((link, index) => <a key={index} className="flex items-center gap-2 text-primary hover:underline" href={link.url} target="_blank" rel="noreferrer"><ExternalLink className="h-4 w-4" /> {link.label}</a>)}
                 <p className="text-xs text-muted-foreground">{row.contacts?.length ?? 0} contatos · {row.documents?.length ?? 0} documentos</p>
+                {(row.contacts?.length ?? 0) > 0 && (
+                  <div className="space-y-1 border-t border-white/5 pt-2">
+                    {row.contacts.map((contact, index) => (
+                      <p key={index} className="text-xs text-muted-foreground">
+                        <span className="font-medium text-foreground">{contact.name}</span>
+                        {contact.role ? ` · ${contact.role}` : ""}
+                        {contact.phone ? ` · ${contact.phone}` : ""}
+                        {contact.email ? ` · ${contact.email}` : ""}
+                      </p>
+                    ))}
+                  </div>
+                )}
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="mt-2"
+                  onClick={() => setSearchingConcessionariaId((id) => id === row.id ? null : row.id)}
+                  data-testid={`button-search-norms-concessionaria-${row.id}`}
+                >
+                  <Search className="h-4 w-4" />
+                  {searchingConcessionariaId === row.id ? "Fechar busca" : "Pesquisar normas desta concessionária"}
+                </Button>
+                {searchingConcessionariaId === row.id && (
+                  <div className="mt-3">
+                    <ConcessionariaNormSearch
+                      searchEndpoint="/api/internal/concessionarias/normas/search"
+                      answerEndpoint="/api/internal/concessionarias/normas/answer"
+                      fixedScope={{ type: "concessionaria", id: row.id }}
+                    />
+                  </div>
+                )}
               </div>
             </article>
           ))}

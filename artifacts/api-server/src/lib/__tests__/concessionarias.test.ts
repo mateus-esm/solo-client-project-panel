@@ -33,6 +33,7 @@ describe("concessionaria matching and document access", () => {
     expect(ownsConcessionariaDocument(document, 8, 41)).toBe(true);
     expect(ownsConcessionariaDocument(document, 9, 41)).toBe(false);
     expect(ownsConcessionariaDocument(document, 8, 42)).toBe(false);
+    expect(ownsConcessionariaDocument({ id: 41, concessionariaId: null }, 8, 41)).toBe(false);
     expect(ownsConcessionariaDocument(null, 8, 41)).toBe(false);
   });
 });

@@ -1,4 +1,5 @@
-import { pgTable, serial, text, integer, jsonb, timestamp, index, date } from "drizzle-orm/pg-core";
+import { pgTable, serial, text, integer, jsonb, timestamp, index, date, uniqueIndex } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
 
 export type ConcessionariaLink = {
   label: string;
@@ -30,7 +31,6 @@ export const concessionariasTable = pgTable("concessionarias", {
 export const concessionariaDocumentsTable = pgTable("concessionaria_documents", {
   id: serial("id").primaryKey(),
   concessionariaId: integer("concessionaria_id")
-    .notNull()
     .references(() => concessionariasTable.id, { onDelete: "cascade" }),
   name: text("name").notNull(),
   title: text("title").notNull(),
@@ -39,12 +39,14 @@ export const concessionariaDocumentsTable = pgTable("concessionaria_documents", 
   sourceUrl: text("source_url"),
   versionLabel: text("version_label"),
   referenceDate: date("reference_date", { mode: "string" }),
+  uploadKey: text("upload_key"),
   indexStatus: text("index_status").notNull().default("pending"),
   indexError: text("index_error"),
   indexedAt: timestamp("indexed_at"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 }, (table) => [
   index("IDX_concessionaria_documents_parent").on(table.concessionariaId, table.id),
+  uniqueIndex("UQ_concessionaria_documents_upload_key").on(table.uploadKey).where(sql`${table.uploadKey} IS NOT NULL`),
 ]);
 
 export const concessionariaDocumentPagesTable = pgTable("concessionaria_document_pages", {

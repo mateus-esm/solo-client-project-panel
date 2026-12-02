@@ -30,6 +30,7 @@ type Concessionaria = {
 
 export default function HomologacaoConcessionariasPage() {
   const [search, setSearch] = useState("");
+  const [normSearchConcessionariaId, setNormSearchConcessionariaId] = useState<number | null>(null);
   const { data = [], isLoading, isError, refetch } = useQuery<Concessionaria[]>({
     queryKey: ["homologacao-concessionarias"],
     queryFn: () => homologacaoGet<Concessionaria[]>("/homologacao/concessionarias"),
@@ -57,6 +58,7 @@ export default function HomologacaoConcessionariasPage() {
       <ConcessionariaNormSearch
         searchEndpoint="/api/homologacao/concessionarias/normas/search"
         answerEndpoint="/api/homologacao/concessionarias/normas/answer"
+        concessionarias={data}
       />
       {isLoading ? (
         <div className="h-56 animate-pulse rounded-2xl border border-white/5 bg-card" />
@@ -100,6 +102,26 @@ export default function HomologacaoConcessionariasPage() {
                     </a>
                   );
                 })}
+              </div>
+              <div className="mt-4">
+                <button
+                  type="button"
+                  className="inline-flex min-h-9 items-center gap-2 rounded-lg border border-white/10 px-3 text-xs text-primary hover:bg-white/5"
+                  onClick={() => setNormSearchConcessionariaId((id) => id === row.id ? null : row.id)}
+                  data-testid={`button-search-norms-homologacao-${row.id}`}
+                >
+                  <Search className="h-4 w-4" />
+                  {normSearchConcessionariaId === row.id ? "Fechar busca" : "Pesquisar normas desta concessionária"}
+                </button>
+                {normSearchConcessionariaId === row.id && (
+                  <div className="mt-3">
+                    <ConcessionariaNormSearch
+                      searchEndpoint="/api/homologacao/concessionarias/normas/search"
+                      answerEndpoint="/api/homologacao/concessionarias/normas/answer"
+                      fixedScope={{ type: "concessionaria", id: row.id }}
+                    />
+                  </div>
+                )}
               </div>
               {(row.contacts?.length ?? 0) > 0 && (
                 <div className="mt-5 border-t border-white/5 pt-4">

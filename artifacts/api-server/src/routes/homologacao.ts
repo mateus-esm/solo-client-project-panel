@@ -28,7 +28,7 @@ import {
   concessionariaDocumentsTable,
   whatsappGroupsTable,
 } from "@workspace/db/schema";
-import { eq, and, asc, desc, inArray, sql } from "drizzle-orm";
+import { eq, and, asc, desc, inArray, isNull, sql } from "drizzle-orm";
 import { z } from "zod/v4";
 import { ObjectStorageService } from "../lib/objectStorage";
 import {
@@ -36,7 +36,7 @@ import {
   ownsConcessionariaDocument,
 } from "../lib/concessionarias";
 import { fillConcessionariaTrackingLink } from "../lib/concessionaria-sync";
-import { searchConcessionariaNorms } from "../lib/concessionaria-norms";
+import { searchConcessionariaNorms, type NormSearchScope } from "../lib/concessionaria-norms";
 import { answerConcessionariaNormQuestion } from "../lib/concessionaria-norm-answer";
 import { validateNormSearchQuery } from "../lib/concessionaria-pdf";
 import {
@@ -228,19 +228,38 @@ router.get("/homologacao/concessionarias", requireHomologacao, async (req, res) 
   }
 });
 
+const homologacaoNormScopeSchema = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("aneel") }),
+  z.object({ type: z.literal("concessionaria"), id: z.number().int().positive() }),
+]);
+
+function parseHomologacaoNormRequest(body: unknown): { query: string; scope: NormSearchScope } | null {
+  if (!body || typeof body !== "object") return null;
+  const value = body as Record<string, unknown>;
+  const query = validateNormSearchQuery(value.query);
+  const scope = homologacaoNormScopeSchema.safeParse(value.scope);
+  return query && scope.success ? { query, scope: scope.data } : null;
+}
+
+function homologacaoNormDownloadUrl(match: { concessionariaId: number | null; documentId: number }) {
+  return match.concessionariaId === null
+    ? `/api/homologacao/concessionarias/aneel/documents/${match.documentId}/download?inline=true`
+    : `/api/homologacao/concessionarias/${match.concessionariaId}/documents/${match.documentId}/download?inline=true`;
+}
+
 router.post("/homologacao/concessionarias/normas/search", requireHomologacao, async (req, res) => {
-  const query = validateNormSearchQuery(req.body?.query);
-  if (!query) {
-    res.status(400).json({ message: "Digite de 2 a 120 caracteres para pesquisar." });
+  const request = parseHomologacaoNormRequest(req.body);
+  if (!request) {
+    res.status(400).json({ message: "Informe uma busca válida e selecione uma concessionária ou as normas da ANEEL." });
     return;
   }
   try {
-    const result = await searchConcessionariaNorms(query);
+    const result = await searchConcessionariaNorms(request.query, request.scope);
     res.json({
       ...result,
       matches: result.matches.map((match) => ({
         ...match,
-        downloadUrl: `/api/homologacao/concessionarias/${match.concessionariaId}/documents/${match.documentId}/download?inline=true`,
+        downloadUrl: homologacaoNormDownloadUrl(match),
       })),
     });
   } catch (err) {
@@ -250,20 +269,20 @@ router.post("/homologacao/concessionarias/normas/search", requireHomologacao, as
 });
 
 router.post("/homologacao/concessionarias/normas/answer", requireHomologacao, async (req, res) => {
-  const query = validateNormSearchQuery(req.body?.query);
-  if (!query) {
-    res.status(400).json({ message: "Digite de 2 a 120 caracteres para pesquisar." });
+  const request = parseHomologacaoNormRequest(req.body);
+  if (!request) {
+    res.status(400).json({ message: "Informe uma busca válida e selecione uma concessionária ou as normas da ANEEL." });
     return;
   }
   try {
-    const { matches } = await searchConcessionariaNorms(query);
-    const answer = await answerConcessionariaNormQuestion(query, matches);
+    const { matches } = await searchConcessionariaNorms(request.query, request.scope);
+    const answer = await answerConcessionariaNormQuestion(request.query, matches);
     res.json({
       ...answer,
       sources: matches.slice(0, 6).map((match, index) => ({
         id: `F${index + 1}`,
         ...match,
-        downloadUrl: `/api/homologacao/concessionarias/${match.concessionariaId}/documents/${match.documentId}/download?inline=true`,
+        downloadUrl: homologacaoNormDownloadUrl(match),
       })),
     });
   } catch (err) {
@@ -271,6 +290,40 @@ router.post("/homologacao/concessionarias/normas/answer", requireHomologacao, as
     res.status(502).json({ message: "Não foi possível gerar a explicação. Tente novamente." });
   }
 });
+
+router.get(
+  "/homologacao/concessionarias/aneel/documents/:documentId/download",
+  requireHomologacao,
+  async (req, res) => {
+    try {
+      const documentId = Number(req.params.documentId);
+      if (!Number.isInteger(documentId) || documentId <= 0) {
+        res.status(400).json({ message: "ID inválido" });
+        return;
+      }
+      const [document] = await db.select().from(concessionariaDocumentsTable).where(and(
+        eq(concessionariaDocumentsTable.id, documentId),
+        isNull(concessionariaDocumentsTable.concessionariaId),
+      )).limit(1);
+      if (!document) {
+        res.status(404).json({ message: "Documento da ANEEL não encontrado." });
+        return;
+      }
+      const file = await objectStorage.getObjectEntityFile(document.objectPath);
+      const response = await objectStorage.downloadObject(file);
+      res.status(response.status);
+      response.headers.forEach((value, key) => res.setHeader(key, value));
+      const inlinePdf = req.query.inline === "true" && document.contentType === "application/pdf";
+      res.setHeader("Content-Disposition", `${inlinePdf ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(document.name)}`);
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      if (response.body) Readable.fromWeb(response.body as ReadableStream<Uint8Array>).pipe(res);
+      else res.end();
+    } catch (err) {
+      req.log.error({ err }, "Failed to download ANEEL document for technician");
+      res.status(500).json({ message: "Não foi possível baixar o documento da ANEEL." });
+    }
+  },
+);
 
 router.get(
   "/homologacao/concessionarias/:id/documents/:documentId/download",
