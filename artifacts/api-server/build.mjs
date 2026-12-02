@@ -65,6 +65,7 @@ async function buildAll() {
       "@opentelemetry/*",
       "@google-cloud/*",
       "@google/*",
+      "pdfjs-dist",
       "googleapis",
       "firebase-admin",
       "@parcel/watcher",

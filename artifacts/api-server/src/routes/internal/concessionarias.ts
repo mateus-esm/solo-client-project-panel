@@ -12,6 +12,9 @@ import { z } from "zod/v4";
 import { ObjectStorageService } from "../../lib/objectStorage";
 import { ownsConcessionariaDocument } from "../../lib/concessionarias";
 import { syncConcessionariaTrackingLinks } from "../../lib/concessionaria-sync";
+import { indexConcessionariaDocument, searchConcessionariaNorms } from "../../lib/concessionaria-norms";
+import { answerConcessionariaNormQuestion } from "../../lib/concessionaria-norm-answer";
+import { validateNormSearchQuery } from "../../lib/concessionaria-pdf";
 
 const router: IRouter = Router();
 const objectStorage = new ObjectStorageService();
@@ -86,13 +89,57 @@ router.get("/concessionarias", async (req, res) => {
     res.json(rows.map((row) => ({
       ...row,
       documents: documents.filter((document) => document.concessionariaId === row.id)
-        .map(({ id, name, title, contentType, sourceUrl, versionLabel, referenceDate, createdAt }) => ({
-          id, name, title, contentType, sourceUrl, versionLabel, referenceDate, createdAt,
+        .map(({ id, name, title, contentType, sourceUrl, versionLabel, referenceDate, indexStatus, indexError, createdAt }) => ({
+          id, name, title, contentType, sourceUrl, versionLabel, referenceDate, indexStatus, indexError, createdAt,
         })),
     })));
   } catch (err) {
     req.log.error({ err }, "Failed to list concessionarias");
     res.status(500).json({ message: "Não foi possível carregar as concessionárias" });
+  }
+});
+
+router.post("/concessionarias/normas/search", async (req, res) => {
+  const query = validateNormSearchQuery(req.body?.query);
+  if (!query) {
+    res.status(400).json({ message: "Digite de 2 a 120 caracteres para pesquisar." });
+    return;
+  }
+  try {
+    const result = await searchConcessionariaNorms(query);
+    res.json({
+      ...result,
+      matches: result.matches.map((match) => ({
+        ...match,
+        downloadUrl: `/api/internal/concessionarias/${match.concessionariaId}/documents/${match.documentId}/download?inline=true`,
+      })),
+    });
+  } catch (err) {
+    req.log.error({ err }, "Failed to search concessionaria norms");
+    res.status(500).json({ message: "Não foi possível pesquisar os documentos." });
+  }
+});
+
+router.post("/concessionarias/normas/answer", async (req, res) => {
+  const query = validateNormSearchQuery(req.body?.query);
+  if (!query) {
+    res.status(400).json({ message: "Digite de 2 a 120 caracteres para pesquisar." });
+    return;
+  }
+  try {
+    const { matches } = await searchConcessionariaNorms(query);
+    const answer = await answerConcessionariaNormQuestion(query, matches);
+    res.json({
+      ...answer,
+      sources: matches.slice(0, 6).map((match, index) => ({
+        id: `F${index + 1}`,
+        ...match,
+        downloadUrl: `/api/internal/concessionarias/${match.concessionariaId}/documents/${match.documentId}/download?inline=true`,
+      })),
+    });
+  } catch (err) {
+    req.log.error({ err }, "Failed to answer concessionaria norm question");
+    res.status(502).json({ message: "Não foi possível gerar a explicação. Tente novamente." });
   }
 });
 
@@ -151,6 +198,8 @@ router.patch("/concessionarias/:id", async (req, res) => {
       sourceUrl: concessionariaDocumentsTable.sourceUrl,
       versionLabel: concessionariaDocumentsTable.versionLabel,
       referenceDate: concessionariaDocumentsTable.referenceDate,
+      indexStatus: concessionariaDocumentsTable.indexStatus,
+      indexError: concessionariaDocumentsTable.indexError,
       createdAt: concessionariaDocumentsTable.createdAt,
     }).from(concessionariaDocumentsTable)
       .where(eq(concessionariaDocumentsTable.concessionariaId, id))
@@ -248,12 +297,109 @@ router.post("/concessionarias/:id/documents", uploadSingle, async (req, res) => 
       sourceUrl: concessionariaDocumentsTable.sourceUrl,
       versionLabel: concessionariaDocumentsTable.versionLabel,
       referenceDate: concessionariaDocumentsTable.referenceDate,
+      indexStatus: concessionariaDocumentsTable.indexStatus,
+      indexError: concessionariaDocumentsTable.indexError,
       createdAt: concessionariaDocumentsTable.createdAt,
     });
-    res.status(201).json(document);
+    const indexStatus = await indexConcessionariaDocument(document.id);
+    const [indexedDocument] = await db.select({
+      indexError: concessionariaDocumentsTable.indexError,
+    }).from(concessionariaDocumentsTable)
+      .where(eq(concessionariaDocumentsTable.id, document.id)).limit(1);
+    res.status(201).json({ ...document, indexStatus, indexError: indexedDocument?.indexError ?? null });
   } catch (err) {
     req.log.error({ err }, "Failed to upload concessionaria document");
     res.status(500).json({ message: "Não foi possível enviar o documento" });
+  }
+});
+
+router.post("/concessionarias/:id/documents/:documentId/index", async (req, res) => {
+  const concessionariaId = Number(req.params.id);
+  const documentId = Number(req.params.documentId);
+  if (!Number.isInteger(concessionariaId) || !Number.isInteger(documentId)) {
+    res.status(400).json({ message: "ID inválido" });
+    return;
+  }
+  try {
+    const [document] = await db.select({
+      id: concessionariaDocumentsTable.id,
+      concessionariaId: concessionariaDocumentsTable.concessionariaId,
+    }).from(concessionariaDocumentsTable).where(and(
+      eq(concessionariaDocumentsTable.id, documentId),
+      eq(concessionariaDocumentsTable.concessionariaId, concessionariaId),
+    )).limit(1);
+    if (!document || !ownsConcessionariaDocument(document, concessionariaId, documentId)) {
+      res.status(404).json({ message: "Documento não encontrado" });
+      return;
+    }
+    const indexStatus = await indexConcessionariaDocument(documentId);
+    const [updated] = await db.select({
+      indexError: concessionariaDocumentsTable.indexError,
+    }).from(concessionariaDocumentsTable)
+      .where(eq(concessionariaDocumentsTable.id, documentId)).limit(1);
+    res.json({ indexStatus, indexError: updated?.indexError ?? null });
+  } catch (err) {
+    req.log.error({ err, documentId }, "Failed to reindex concessionaria document");
+    res.status(500).json({ message: "Não foi possível reprocessar o documento." });
+  }
+});
+
+router.put("/concessionarias/:id/documents/:documentId", uploadSingle, async (req, res) => {
+  const concessionariaId = Number(req.params.id);
+  const documentId = Number(req.params.documentId);
+  if (!Number.isInteger(concessionariaId) || !Number.isInteger(documentId)) {
+    res.status(400).json({ message: "ID inválido" });
+    return;
+  }
+  if (!req.file || !ALLOWED_CONTENT_TYPES.includes(req.file.mimetype)) {
+    res.status(400).json({ message: "Selecione um PDF, JPG ou PNG válido." });
+    return;
+  }
+  try {
+    const [document] = await db.select().from(concessionariaDocumentsTable).where(and(
+      eq(concessionariaDocumentsTable.id, documentId),
+      eq(concessionariaDocumentsTable.concessionariaId, concessionariaId),
+    )).limit(1);
+    if (!document || !ownsConcessionariaDocument(document, concessionariaId, documentId)) {
+      res.status(404).json({ message: "Documento não encontrado" });
+      return;
+    }
+    const uploadURL = await objectStorage.getObjectEntityUploadURL();
+    const objectPath = objectStorage.normalizeObjectEntityPath(uploadURL);
+    const uploadResponse = await fetch(uploadURL, {
+      method: "PUT",
+      body: req.file.buffer,
+      headers: { "Content-Type": req.file.mimetype },
+    });
+    if (!uploadResponse.ok) {
+      res.status(502).json({ message: "Falha ao enviar o novo arquivo para o armazenamento." });
+      return;
+    }
+    await db.update(concessionariaDocumentsTable).set({
+      objectPath,
+      name: req.file.originalname.slice(0, 255),
+      contentType: req.file.mimetype,
+      indexStatus: "pending",
+      indexError: null,
+      indexedAt: null,
+    }).where(eq(concessionariaDocumentsTable.id, documentId));
+    try {
+      const oldFile = await objectStorage.getObjectEntityFile(document.objectPath);
+      await oldFile.delete();
+    } catch (err) {
+      req.log.warn({ err, documentId }, "Could not remove replaced concessionaria document object");
+    }
+    const indexStatus = await indexConcessionariaDocument(documentId);
+    const [updated] = await db.select({
+      name: concessionariaDocumentsTable.name,
+      contentType: concessionariaDocumentsTable.contentType,
+      indexError: concessionariaDocumentsTable.indexError,
+    }).from(concessionariaDocumentsTable)
+      .where(eq(concessionariaDocumentsTable.id, documentId)).limit(1);
+    res.json({ ok: true, indexStatus, ...updated });
+  } catch (err) {
+    req.log.error({ err, documentId }, "Failed to replace concessionaria document");
+    res.status(500).json({ message: "Não foi possível substituir o documento." });
   }
 });
 
@@ -311,7 +457,8 @@ router.get("/concessionarias/:id/documents/:documentId/download", async (req, re
     const response = await objectStorage.downloadObject(file);
     res.status(response.status);
     response.headers.forEach((value, key) => res.setHeader(key, value));
-    res.setHeader("Content-Disposition", `attachment; filename*=UTF-8''${encodeURIComponent(document.name)}`);
+    const inlinePdf = req.query.inline === "true" && document.contentType === "application/pdf";
+    res.setHeader("Content-Disposition", `${inlinePdf ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(document.name)}`);
     res.setHeader("X-Content-Type-Options", "nosniff");
     if (response.body) {
       Readable.fromWeb(response.body as ReadableStream<Uint8Array>).pipe(res);

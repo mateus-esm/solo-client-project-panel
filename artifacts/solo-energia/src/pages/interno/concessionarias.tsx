@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Building2, ExternalLink, FileText, Pencil, Plus, Save, Trash2, Upload, X } from "lucide-react";
 import { InternalLayout } from "@/components/internal-layout";
+import { ConcessionariaNormSearch } from "@/components/concessionaria-norm-search";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -18,6 +19,8 @@ type ConcessionariaDocument = {
   sourceUrl: string | null;
   versionLabel: string | null;
   referenceDate: string | null;
+  indexStatus?: string;
+  indexError?: string | null;
   createdAt: string;
 };
 type Concessionaria = {
@@ -124,6 +127,54 @@ function ConcessionariaEditor({
       toast({ title: "Documento removido" });
     },
     onError: (error: Error) => toast({ title: "Falha ao remover documento", description: error.message, variant: "destructive" }),
+  });
+  const reindexDocument = useMutation({
+    mutationFn: async (documentId: number) => {
+      const result = await api.post<{ indexStatus: string; indexError: string | null }>(
+        `/internal/concessionarias/${savedId}/documents/${documentId}/index`,
+        {},
+      );
+      return { documentId, ...result };
+    },
+    onSuccess: ({ documentId, indexStatus, indexError }) => {
+      setDocuments((items) => items.map((item) =>
+        item.id === documentId ? { ...item, indexStatus, indexError } : item,
+      ));
+      void queryClient.invalidateQueries({ queryKey: ["internal-concessionarias"] });
+      toast({
+        title: indexStatus === "indexed" ? "Documento indexado" : "Documento processado",
+        description: indexError ?? undefined,
+      });
+    },
+    onError: (error: Error) => toast({ title: "Falha na indexação", description: error.message, variant: "destructive" }),
+  });
+  const replaceDocument = useMutation({
+    mutationFn: async ({ documentId, file }: { documentId: number; file: File }) => {
+      const body = new FormData();
+      body.append("file", file);
+      const response = await fetch(`/api/internal/concessionarias/${savedId}/documents/${documentId}`, {
+        method: "PUT",
+        credentials: "include",
+        body,
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.message ?? "Não foi possível substituir o arquivo.");
+      return { documentId, ...result } as {
+        documentId: number;
+        name: string;
+        contentType: string;
+        indexStatus: string;
+        indexError: string | null;
+      };
+    },
+    onSuccess: ({ documentId, name, contentType, indexStatus, indexError }) => {
+      setDocuments((items) => items.map((item) =>
+        item.id === documentId ? { ...item, name, contentType, indexStatus, indexError } : item,
+      ));
+      void queryClient.invalidateQueries({ queryKey: ["internal-concessionarias"] });
+      toast({ title: "Documento substituído", description: indexError ?? undefined });
+    },
+    onError: (error: Error) => toast({ title: "Falha na substituição", description: error.message, variant: "destructive" }),
   });
 
   return (
@@ -245,10 +296,40 @@ function ConcessionariaEditor({
                 {document.name}
                 {document.versionLabel ? ` · ${document.versionLabel}` : ""}
                 {document.referenceDate ? ` · ${new Date(`${document.referenceDate}T00:00:00`).toLocaleDateString("pt-BR")}` : ""}
+                {document.indexStatus === "indexed" ? " · Indexado" : ""}
+                {document.indexStatus === "pending" ? " · Aguardando indexação" : ""}
+                {document.indexStatus === "indexing" ? " · Processando" : ""}
+                {document.indexStatus === "no_text" ? " · PDF sem texto selecionável" : ""}
+                {document.indexStatus === "not_supported" ? " · Imagem não pesquisável" : ""}
+                {document.indexStatus === "failed" ? " · Falha na indexação" : ""}
               </p>
+              {document.indexError && <p className="ml-6 text-[11px] text-amber-300">{document.indexError}</p>}
               {document.sourceUrl && <a href={document.sourceUrl} target="_blank" rel="noreferrer" className="ml-6 inline-flex items-center gap-1 text-[11px] text-muted-foreground hover:text-primary"><ExternalLink className="h-3 w-3" />Origem oficial</a>}
             </div>
-            <Button variant="ghost" size="icon" aria-label={`Excluir ${document.title}`} disabled={deleteDocument.isPending} onClick={() => deleteDocument.mutate(document.id)} data-testid={`button-delete-concessionaria-document-${document.id}`}><Trash2 /></Button>
+            <div className="flex shrink-0 items-center gap-1">
+              <label className="inline-flex min-h-8 cursor-pointer items-center rounded-md border border-white/10 px-3 text-xs hover:bg-white/5">
+                Substituir
+                <input
+                  type="file"
+                  accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
+                  className="sr-only"
+                  disabled={replaceDocument.isPending}
+                  aria-label={`Substituir arquivo de ${document.title}`}
+                  onChange={(event) => {
+                    const file = event.target.files?.[0];
+                    if (file) replaceDocument.mutate({ documentId: document.id, file });
+                    event.currentTarget.value = "";
+                  }}
+                  data-testid={`input-replace-concessionaria-document-${document.id}`}
+                />
+              </label>
+              {(document.indexStatus === "pending" || document.indexStatus === "failed" || document.indexStatus === "indexing") && (
+                <Button variant="outline" size="sm" disabled={reindexDocument.isPending} onClick={() => reindexDocument.mutate(document.id)} data-testid={`button-index-concessionaria-document-${document.id}`}>
+                  {document.indexStatus === "pending" ? "Indexar" : "Tentar novamente"}
+                </Button>
+              )}
+              <Button variant="ghost" size="icon" aria-label={`Excluir ${document.title}`} disabled={deleteDocument.isPending} onClick={() => deleteDocument.mutate(document.id)} data-testid={`button-delete-concessionaria-document-${document.id}`}><Trash2 /></Button>
+            </div>
           </div>
         ))}
       </div>
@@ -292,6 +373,11 @@ export default function ConcessionariasPage() {
         </div>
         <Button onClick={() => { setEditing(null); setCreating(true); }} data-testid="button-new-concessionaria"><Plus /> Nova concessionária</Button>
       </div>
+
+      <ConcessionariaNormSearch
+        searchEndpoint="/api/internal/concessionarias/normas/search"
+        answerEndpoint="/api/internal/concessionarias/normas/answer"
+      />
 
       {(creating || editing) && (
         <div className="mb-6">

@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Building2, Download, ExternalLink, FileText, Search } from "lucide-react";
 import { HomologacaoLayout } from "@/components/homologacao-layout";
+import { ConcessionariaNormSearch } from "@/components/concessionaria-norm-search";
 import { Input } from "@/components/ui/input";
 import { homologacaoGet } from "@/lib/homologacao-api";
 
@@ -21,6 +22,8 @@ type Concessionaria = {
     sourceUrl: string | null;
     versionLabel: string | null;
     referenceDate: string | null;
+    indexStatus: string;
+    indexError: string | null;
     downloadUrl: string;
   }>;
 };
@@ -51,6 +54,10 @@ export default function HomologacaoConcessionariasPage() {
           <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Nome ou estado" className="pl-9" aria-label="Buscar concessionária" data-testid="input-search-concessionarias" />
         </label>
       </div>
+      <ConcessionariaNormSearch
+        searchEndpoint="/api/homologacao/concessionarias/normas/search"
+        answerEndpoint="/api/homologacao/concessionarias/normas/answer"
+      />
       {isLoading ? (
         <div className="h-56 animate-pulse rounded-2xl border border-white/5 bg-card" />
       ) : isError ? (
@@ -130,7 +137,13 @@ export default function HomologacaoConcessionariasPage() {
                           {document.referenceDate ? new Date(`${document.referenceDate}T00:00:00`).toLocaleDateString("pt-BR") : ""}
                           {document.versionLabel || document.referenceDate ? " · " : ""}
                           {document.name}
+                          {document.indexStatus === "indexed" ? " · Pesquisável" : ""}
+                          {document.indexStatus === "pending" || document.indexStatus === "indexing" ? " · Aguardando indexação" : ""}
+                          {document.indexStatus === "no_text" ? " · PDF sem texto selecionável" : ""}
+                          {document.indexStatus === "not_supported" ? " · Arquivo não pesquisável" : ""}
+                          {document.indexStatus === "failed" ? " · Falha no processamento" : ""}
                         </p>
+                        {document.indexError && <p className="ml-6 text-[11px] text-amber-300">{document.indexError}</p>}
                         {document.sourceUrl && <a href={document.sourceUrl} target="_blank" rel="noreferrer" className="ml-6 inline-flex items-center gap-1 text-[11px] text-muted-foreground hover:text-primary"><ExternalLink className="h-3 w-3" />Fonte oficial</a>}
                       </div>
                     ))}

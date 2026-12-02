@@ -39,7 +39,21 @@ export const concessionariaDocumentsTable = pgTable("concessionaria_documents", 
   sourceUrl: text("source_url"),
   versionLabel: text("version_label"),
   referenceDate: date("reference_date", { mode: "string" }),
+  indexStatus: text("index_status").notNull().default("pending"),
+  indexError: text("index_error"),
+  indexedAt: timestamp("indexed_at"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 }, (table) => [
   index("IDX_concessionaria_documents_parent").on(table.concessionariaId, table.id),
+]);
+
+export const concessionariaDocumentPagesTable = pgTable("concessionaria_document_pages", {
+  id: serial("id").primaryKey(),
+  documentId: integer("document_id")
+    .notNull()
+    .references(() => concessionariaDocumentsTable.id, { onDelete: "cascade" }),
+  pageNumber: integer("page_number").notNull(),
+  content: text("content").notNull(),
+}, (table) => [
+  index("IDX_concessionaria_document_pages_document_page").on(table.documentId, table.pageNumber),
 ]);

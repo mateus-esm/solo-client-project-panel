@@ -36,6 +36,9 @@ import {
   ownsConcessionariaDocument,
 } from "../lib/concessionarias";
 import { fillConcessionariaTrackingLink } from "../lib/concessionaria-sync";
+import { searchConcessionariaNorms } from "../lib/concessionaria-norms";
+import { answerConcessionariaNormQuestion } from "../lib/concessionaria-norm-answer";
+import { validateNormSearchQuery } from "../lib/concessionaria-pdf";
 import {
   hashPassword,
   verifyPassword,
@@ -198,13 +201,15 @@ router.get("/homologacao/concessionarias", requireHomologacao, async (req, res) 
         sourceUrl: concessionariaDocumentsTable.sourceUrl,
         versionLabel: concessionariaDocumentsTable.versionLabel,
         referenceDate: concessionariaDocumentsTable.referenceDate,
+        indexStatus: concessionariaDocumentsTable.indexStatus,
+        indexError: concessionariaDocumentsTable.indexError,
       }).from(concessionariaDocumentsTable).orderBy(asc(concessionariaDocumentsTable.id)),
     ]);
     res.json(rows.map((row) => ({
       ...row,
       documents: documents
         .filter((document) => document.concessionariaId === row.id)
-        .map(({ id, name, title, contentType, sourceUrl, versionLabel, referenceDate }) => ({
+        .map(({ id, name, title, contentType, sourceUrl, versionLabel, referenceDate, indexStatus, indexError }) => ({
           id,
           name,
           title,
@@ -212,12 +217,58 @@ router.get("/homologacao/concessionarias", requireHomologacao, async (req, res) 
           sourceUrl,
           versionLabel,
           referenceDate,
+          indexStatus,
+          indexError,
           downloadUrl: `/api/homologacao/concessionarias/${row.id}/documents/${id}/download`,
         })),
     })));
   } catch (err) {
     req.log.error({ err }, "Failed to list technician concessionarias");
     res.status(500).json({ message: "Não foi possível carregar as concessionárias" });
+  }
+});
+
+router.post("/homologacao/concessionarias/normas/search", requireHomologacao, async (req, res) => {
+  const query = validateNormSearchQuery(req.body?.query);
+  if (!query) {
+    res.status(400).json({ message: "Digite de 2 a 120 caracteres para pesquisar." });
+    return;
+  }
+  try {
+    const result = await searchConcessionariaNorms(query);
+    res.json({
+      ...result,
+      matches: result.matches.map((match) => ({
+        ...match,
+        downloadUrl: `/api/homologacao/concessionarias/${match.concessionariaId}/documents/${match.documentId}/download?inline=true`,
+      })),
+    });
+  } catch (err) {
+    req.log.error({ err }, "Failed to search technician concessionaria norms");
+    res.status(500).json({ message: "Não foi possível pesquisar os documentos." });
+  }
+});
+
+router.post("/homologacao/concessionarias/normas/answer", requireHomologacao, async (req, res) => {
+  const query = validateNormSearchQuery(req.body?.query);
+  if (!query) {
+    res.status(400).json({ message: "Digite de 2 a 120 caracteres para pesquisar." });
+    return;
+  }
+  try {
+    const { matches } = await searchConcessionariaNorms(query);
+    const answer = await answerConcessionariaNormQuestion(query, matches);
+    res.json({
+      ...answer,
+      sources: matches.slice(0, 6).map((match, index) => ({
+        id: `F${index + 1}`,
+        ...match,
+        downloadUrl: `/api/homologacao/concessionarias/${match.concessionariaId}/documents/${match.documentId}/download?inline=true`,
+      })),
+    });
+  } catch (err) {
+    req.log.error({ err }, "Failed to answer technician concessionaria norm question");
+    res.status(502).json({ message: "Não foi possível gerar a explicação. Tente novamente." });
   }
 });
 
@@ -249,7 +300,8 @@ router.get(
       const response = await objectStorage.downloadObject(file);
       res.status(response.status);
       response.headers.forEach((value, key) => res.setHeader(key, value));
-      res.setHeader("Content-Disposition", `attachment; filename*=UTF-8''${encodeURIComponent(document.name)}`);
+      const inlinePdf = req.query.inline === "true" && document.contentType === "application/pdf";
+      res.setHeader("Content-Disposition", `${inlinePdf ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(document.name)}`);
       res.setHeader("X-Content-Type-Options", "nosniff");
       if (response.body) {
         Readable.fromWeb(response.body as ReadableStream<Uint8Array>).pipe(res);
