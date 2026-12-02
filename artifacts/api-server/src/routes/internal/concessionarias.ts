@@ -18,13 +18,14 @@ import { validateNormSearchQuery } from "../../lib/concessionaria-pdf";
 
 const router: IRouter = Router();
 const objectStorage = new ObjectStorageService();
-const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
+const MAX_CONCESSIONARIA_DOCUMENT_SIZE = 50 * 1024 * 1024;
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_CONCESSIONARIA_DOCUMENT_SIZE } });
 const ALLOWED_CONTENT_TYPES = ["application/pdf", "image/jpeg", "image/png"] as const;
 
 const uploadSingle: RequestHandler = (req, res, next) => {
   upload.single("file")(req, res, (err) => {
     if (err) {
-      res.status(400).json({ message: "Arquivo inválido ou muito grande (máx. 10MB)" });
+      res.status(400).json({ message: "Arquivo inválido ou muito grande (máx. 50 MB)" });
       return;
     }
     next();
@@ -65,7 +66,7 @@ const concessionariaDocumentMetadataSchema = z.object({
 const documentUploadRequestSchema = z.object({
   name: z.string().trim().min(1).max(255),
   contentType: z.enum(ALLOWED_CONTENT_TYPES),
-  size: z.number().int().positive().max(10 * 1024 * 1024),
+  size: z.number().int().positive().max(MAX_CONCESSIONARIA_DOCUMENT_SIZE),
   uploadKey: z.string().uuid(),
 });
 const documentRegistrationSchema = concessionariaDocumentMetadataSchema.extend({

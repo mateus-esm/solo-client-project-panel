@@ -29,6 +29,7 @@ type BatchItem = {
 };
 
 const ACCEPTED_TYPES = new Set(["application/pdf", "image/jpeg", "image/png"]);
+const MAX_FILE_SIZE_BYTES = 50 * 1024 * 1024;
 
 export function ConcessionariaDocumentBatchUploader({
   endpointBase,
@@ -57,11 +58,11 @@ export function ConcessionariaDocumentBatchUploader({
       uploadKey: crypto.randomUUID(),
       file,
       title: file.name.replace(/\.[^.]+$/, "").slice(0, 180),
-      status: ACCEPTED_TYPES.has(file.type) && file.size <= 10 * 1024 * 1024 ? "queued" : "invalid",
+      status: ACCEPTED_TYPES.has(file.type) && file.size <= MAX_FILE_SIZE_BYTES ? "queued" : "invalid",
       error: !ACCEPTED_TYPES.has(file.type)
         ? "Formato não permitido. Use PDF, JPG ou PNG."
-        : file.size > 10 * 1024 * 1024
-          ? "O arquivo excede o limite de 10 MB."
+        : file.size > MAX_FILE_SIZE_BYTES
+          ? "O arquivo excede o limite de 50 MB."
           : undefined,
     }));
     setItems((current) => [...current, ...newItems]);

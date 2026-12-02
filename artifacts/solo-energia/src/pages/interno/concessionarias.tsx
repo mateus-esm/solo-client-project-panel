@@ -308,7 +308,7 @@ function ConcessionariaEditor({
         <div className="flex items-center justify-between gap-3">
           <div>
             <h3 className="text-sm font-medium">Normas e manuais</h3>
-            <p className="text-xs text-muted-foreground">PDF, JPG ou PNG · até 10 MB por arquivo</p>
+            <p className="text-xs text-muted-foreground">PDF, JPG ou PNG · até 50 MB por arquivo</p>
           </div>
         </div>
         {!savedId && <p className="text-xs text-muted-foreground">Salve o cadastro antes de anexar documentos.</p>}
