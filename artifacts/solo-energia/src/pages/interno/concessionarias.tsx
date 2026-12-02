@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Building2, ExternalLink, FileText, Pencil, Plus, Save, Search, Trash2, X } from "lucide-react";
 import { InternalLayout } from "@/components/internal-layout";
 import { ConcessionariaNormSearch } from "@/components/concessionaria-norm-search";
-import { ConcessionariaDocumentBatchUploader } from "@/components/concessionaria-document-batch-uploader";
+import { ConcessionariaDocumentBatchUploader, MAX_CONCESSIONARIA_DOCUMENT_SIZE_BYTES } from "@/components/concessionaria-document-batch-uploader";
 import { ConcessionariaAneelDocuments } from "@/components/concessionaria-aneel-documents";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -145,12 +145,37 @@ function ConcessionariaEditor({
   });
   const replaceDocument = useMutation({
     mutationFn: async ({ documentId, file }: { documentId: number; file: File }) => {
-      const body = new FormData();
-      body.append("file", file);
+      if (file.size > MAX_CONCESSIONARIA_DOCUMENT_SIZE_BYTES) {
+        throw new Error("O arquivo excede o limite de 50 MB.");
+      }
+      const uploadRequest = await fetch(`/api/internal/concessionarias/${savedId}/documents/upload-url`, {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: file.name,
+          contentType: file.type,
+          size: file.size,
+          uploadKey: crypto.randomUUID(),
+        }),
+      });
+      const uploadData = await uploadRequest.json().catch(() => ({}));
+      if (!uploadRequest.ok) throw new Error(uploadData.message ?? "Não foi possível iniciar a substituição.");
+      const stored = await fetch(uploadData.uploadURL, {
+        method: "PUT",
+        body: file,
+        headers: { "Content-Type": file.type },
+      });
+      if (!stored.ok) throw new Error("Falha ao enviar o arquivo para o armazenamento.");
       const response = await fetch(`/api/internal/concessionarias/${savedId}/documents/${documentId}`, {
         method: "PUT",
         credentials: "include",
-        body,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: file.name,
+          contentType: file.type,
+          objectPath: uploadData.objectPath,
+        }),
       });
       const result = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(result.message ?? "Não foi possível substituir o arquivo.");
@@ -252,7 +277,7 @@ function ConcessionariaEditor({
         </div>
         {draft.links.map((link, index) => (
           <div key={index} className="grid gap-2 sm:grid-cols-[1fr_2fr_auto]">
-            <Input value={link.label} placeholder="Nome do link" aria-label={`Nome do link ${index + 1}`} onChange={(e) => setDraft({ ...draft, links: draft.links.map((item, i) => i === index ? { ...item, label: e.target.value } : item) })} data-testid={`input-concessionaria-link-label-${index}`} />
+            <Input value={link.label} placeholder="Título do link *" aria-label={`Título do link ${index + 1}`} onChange={(e) => setDraft({ ...draft, links: draft.links.map((item, i) => i === index ? { ...item, label: e.target.value } : item) })} data-testid={`input-concessionaria-link-label-${index}`} />
             <Input type="url" value={link.url} placeholder="https://..." aria-label={`Endereço do link ${index + 1}`} onChange={(e) => setDraft({ ...draft, links: draft.links.map((item, i) => i === index ? { ...item, url: e.target.value } : item) })} data-testid={`input-concessionaria-link-url-${index}`} />
             <Button variant="ghost" size="icon" aria-label="Remover link" onClick={() => setDraft({ ...draft, links: draft.links.filter((_, i) => i !== index) })} data-testid={`button-remove-concessionaria-link-${index}`}><Trash2 /></Button>
           </div>
@@ -262,10 +287,10 @@ function ConcessionariaEditor({
           <textarea
             value={pastedLinksText}
             onChange={(event) => setPastedLinksText(event.target.value)}
-            placeholder={"Acesso à norma | https://exemplo.com/norma.pdf\nPortal de solicitação | https://exemplo.com/portal"}
+            placeholder={"Título do link | https://exemplo.com/norma.pdf\nPortal de solicitação | https://exemplo.com/portal"}
             rows={3}
             className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground"
-            aria-label="Links em linhas Nome | URL"
+            aria-label="Links em linhas Título do link | URL"
             data-testid="textarea-concessionaria-links-batch"
           />
           <p className="text-xs text-muted-foreground">Revise as linhas abaixo. As linhas vazias serão ignoradas.</p>

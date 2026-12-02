@@ -29,7 +29,7 @@ type BatchItem = {
 };
 
 const ACCEPTED_TYPES = new Set(["application/pdf", "image/jpeg", "image/png"]);
-const MAX_FILE_SIZE_BYTES = 50 * 1024 * 1024;
+export const MAX_CONCESSIONARIA_DOCUMENT_SIZE_BYTES = 50 * 1024 * 1024;
 
 export function ConcessionariaDocumentBatchUploader({
   endpointBase,
@@ -58,10 +58,10 @@ export function ConcessionariaDocumentBatchUploader({
       uploadKey: crypto.randomUUID(),
       file,
       title: file.name.replace(/\.[^.]+$/, "").slice(0, 180),
-      status: ACCEPTED_TYPES.has(file.type) && file.size <= MAX_FILE_SIZE_BYTES ? "queued" : "invalid",
+      status: ACCEPTED_TYPES.has(file.type) && file.size <= MAX_CONCESSIONARIA_DOCUMENT_SIZE_BYTES ? "queued" : "invalid",
       error: !ACCEPTED_TYPES.has(file.type)
         ? "Formato não permitido. Use PDF, JPG ou PNG."
-        : file.size > MAX_FILE_SIZE_BYTES
+        : file.size > MAX_CONCESSIONARIA_DOCUMENT_SIZE_BYTES
           ? "O arquivo excede o limite de 50 MB."
           : undefined,
     }));
@@ -185,10 +185,13 @@ export function ConcessionariaDocumentBatchUploader({
               <div className="flex items-start gap-2">
                 <div className="min-w-0 flex-1 space-y-1.5">
                   <p className="truncate text-xs text-muted-foreground">{item.file.name}</p>
+                  <Label htmlFor={`concessionaria-document-title-${item.key}`}>Título do arquivo *</Label>
                   <Input
+                    id={`concessionaria-document-title-${item.key}`}
                     value={item.title}
                     onChange={(event) => updateItem(item.key, { title: event.target.value })}
                     maxLength={180}
+                    placeholder="Ex.: Norma técnica de conexão"
                     aria-label={`Título de ${item.file.name}`}
                     disabled={item.status === "completed" || uploading}
                   />

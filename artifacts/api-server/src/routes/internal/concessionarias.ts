@@ -756,14 +756,19 @@ router.post("/concessionarias/:id/documents/:documentId/index", async (req, res)
   }
 });
 
-router.put("/concessionarias/:id/documents/:documentId", uploadSingle, async (req, res) => {
+router.put("/concessionarias/:id/documents/:documentId", async (req, res) => {
   const concessionariaId = Number(req.params.id);
   const documentId = Number(req.params.documentId);
+  const parsed = z.object({
+    name: z.string().trim().min(1).max(255),
+    contentType: z.enum(ALLOWED_CONTENT_TYPES),
+    objectPath: z.string().startsWith("/objects/").max(1000),
+  }).safeParse(req.body);
   if (!Number.isInteger(concessionariaId) || !Number.isInteger(documentId)) {
     res.status(400).json({ message: "ID inválido" });
     return;
   }
-  if (!req.file || !ALLOWED_CONTENT_TYPES.some((contentType) => contentType === req.file?.mimetype)) {
+  if (!parsed.success) {
     res.status(400).json({ message: "Selecione um PDF, JPG ou PNG válido." });
     return;
   }
@@ -776,21 +781,10 @@ router.put("/concessionarias/:id/documents/:documentId", uploadSingle, async (re
       res.status(404).json({ message: "Documento não encontrado" });
       return;
     }
-    const uploadURL = await objectStorage.getObjectEntityUploadURL();
-    const objectPath = objectStorage.normalizeObjectEntityPath(uploadURL);
-    const uploadResponse = await fetch(uploadURL, {
-      method: "PUT",
-      body: req.file.buffer,
-      headers: { "Content-Type": req.file.mimetype },
-    });
-    if (!uploadResponse.ok) {
-      res.status(502).json({ message: "Falha ao enviar o novo arquivo para o armazenamento." });
-      return;
-    }
     await db.update(concessionariaDocumentsTable).set({
-      objectPath,
-      name: req.file.originalname.slice(0, 255),
-      contentType: req.file.mimetype,
+      objectPath: parsed.data.objectPath,
+      name: parsed.data.name,
+      contentType: parsed.data.contentType,
       indexStatus: "pending",
       indexError: null,
       indexedAt: null,

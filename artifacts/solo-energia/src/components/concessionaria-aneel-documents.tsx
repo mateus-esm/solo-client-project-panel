@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { FileText, RotateCw, Trash2 } from "lucide-react";
-import { ConcessionariaDocumentBatchUploader, type UploadedConcessionariaDocument } from "@/components/concessionaria-document-batch-uploader";
+import { ConcessionariaDocumentBatchUploader, MAX_CONCESSIONARIA_DOCUMENT_SIZE_BYTES, type UploadedConcessionariaDocument } from "@/components/concessionaria-document-batch-uploader";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/internal-api";
 
@@ -21,6 +21,9 @@ export function ConcessionariaAneelDocuments() {
   });
   const replace = useMutation({
     mutationFn: async ({ documentId, file }: { documentId: number; file: File }) => {
+      if (file.size > MAX_CONCESSIONARIA_DOCUMENT_SIZE_BYTES) {
+        throw new Error("O arquivo excede o limite de 50 MB.");
+      }
       const uploadRequest = await fetch(`/api/internal/concessionarias/aneel/documents/${documentId}/upload-url`, {
         method: "POST",
         credentials: "include",
