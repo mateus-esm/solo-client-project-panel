@@ -1,4 +1,4 @@
-import { pgTable, serial, text, integer, jsonb, timestamp, index } from "drizzle-orm/pg-core";
+import { pgTable, serial, text, integer, jsonb, timestamp, index, date } from "drizzle-orm/pg-core";
 
 export type ConcessionariaLink = {
   label: string;
@@ -33,8 +33,12 @@ export const concessionariaDocumentsTable = pgTable("concessionaria_documents", 
     .notNull()
     .references(() => concessionariasTable.id, { onDelete: "cascade" }),
   name: text("name").notNull(),
+  title: text("title").notNull(),
   objectPath: text("object_path").notNull(),
   contentType: text("content_type").notNull(),
+  sourceUrl: text("source_url"),
+  versionLabel: text("version_label"),
+  referenceDate: date("reference_date", { mode: "string" }),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 }, (table) => [
   index("IDX_concessionaria_documents_parent").on(table.concessionariaId, table.id),

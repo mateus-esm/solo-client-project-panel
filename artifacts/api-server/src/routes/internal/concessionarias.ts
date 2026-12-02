@@ -46,6 +46,13 @@ const concessionariaSchema = z.object({
   })).max(30).default([]),
 });
 
+const concessionariaDocumentMetadataSchema = z.object({
+  title: z.string().trim().min(1).max(180),
+  sourceUrl: z.string().trim().url().or(z.literal("")).optional(),
+  versionLabel: z.string().trim().max(100).optional(),
+  referenceDate: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/).or(z.literal("")).optional(),
+});
+
 async function syncPlantsByName(concessionariaId: number, name: string, state: string) {
   const [sameNameCount] = await db.select({
     count: sql<number>`count(*)::int`,
@@ -79,7 +86,9 @@ router.get("/concessionarias", async (req, res) => {
     res.json(rows.map((row) => ({
       ...row,
       documents: documents.filter((document) => document.concessionariaId === row.id)
-        .map(({ id, name, contentType, createdAt }) => ({ id, name, contentType, createdAt })),
+        .map(({ id, name, title, contentType, sourceUrl, versionLabel, referenceDate, createdAt }) => ({
+          id, name, title, contentType, sourceUrl, versionLabel, referenceDate, createdAt,
+        })),
     })));
   } catch (err) {
     req.log.error({ err }, "Failed to list concessionarias");
@@ -137,7 +146,11 @@ router.patch("/concessionarias/:id", async (req, res) => {
     const documents = await db.select({
       id: concessionariaDocumentsTable.id,
       name: concessionariaDocumentsTable.name,
+      title: concessionariaDocumentsTable.title,
       contentType: concessionariaDocumentsTable.contentType,
+      sourceUrl: concessionariaDocumentsTable.sourceUrl,
+      versionLabel: concessionariaDocumentsTable.versionLabel,
+      referenceDate: concessionariaDocumentsTable.referenceDate,
       createdAt: concessionariaDocumentsTable.createdAt,
     }).from(concessionariaDocumentsTable)
       .where(eq(concessionariaDocumentsTable.concessionariaId, id))
@@ -192,6 +205,11 @@ router.post("/concessionarias/:id/documents", uploadSingle, async (req, res) => 
       res.status(400).json({ message: "Selecione um arquivo" });
       return;
     }
+    const parsedMetadata = concessionariaDocumentMetadataSchema.safeParse(req.body);
+    if (!parsedMetadata.success) {
+      res.status(400).json({ message: "Informe um título e revise os dados da referência." });
+      return;
+    }
     if (!ALLOWED_CONTENT_TYPES.includes(req.file.mimetype)) {
       res.status(400).json({ message: "Tipo de arquivo não permitido. Use PDF, JPG ou PNG." });
       return;
@@ -216,12 +234,20 @@ router.post("/concessionarias/:id/documents", uploadSingle, async (req, res) => 
     const [document] = await db.insert(concessionariaDocumentsTable).values({
       concessionariaId: id,
       name: req.file.originalname.slice(0, 255),
+      title: parsedMetadata.data.title,
       objectPath,
       contentType: req.file.mimetype,
+      sourceUrl: parsedMetadata.data.sourceUrl || null,
+      versionLabel: parsedMetadata.data.versionLabel || null,
+      referenceDate: parsedMetadata.data.referenceDate || null,
     }).returning({
       id: concessionariaDocumentsTable.id,
       name: concessionariaDocumentsTable.name,
+      title: concessionariaDocumentsTable.title,
       contentType: concessionariaDocumentsTable.contentType,
+      sourceUrl: concessionariaDocumentsTable.sourceUrl,
+      versionLabel: concessionariaDocumentsTable.versionLabel,
+      referenceDate: concessionariaDocumentsTable.referenceDate,
       createdAt: concessionariaDocumentsTable.createdAt,
     });
     res.status(201).json(document);

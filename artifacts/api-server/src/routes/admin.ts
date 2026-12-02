@@ -10,6 +10,8 @@ import {
   paymentsTable,
   schedulingRequestsTable,
   DEFAULT_SECTION_VISIBILITY,
+  isHomologacaoProject,
+  isHomologacaoSignatureDocumentName,
   type SectionVisibility,
 } from "@workspace/db/schema";
 import { eq, desc, and } from "drizzle-orm";
@@ -466,6 +468,41 @@ router.post("/admin/documents/:id/upload", requireAdmin, uploadSingle, async (re
     const [doc] = await db.select().from(documentsTable).where(eq(documentsTable.id, id));
     if (!doc) { res.status(404).json({ message: "Documento não encontrado" }); return; }
 
+    let isHomologacaoSignature = false;
+    if (isHomologacaoSignatureDocumentName(doc.name)) {
+      const [project] = await db.select({
+        stage: projectsTable.stage,
+        subStage: projectsTable.subStage,
+        homologacaoTechnicianId: projectsTable.homologacaoTechnicianId,
+      }).from(projectsTable).where(eq(projectsTable.id, doc.projectId)).limit(1);
+      isHomologacaoSignature = Boolean(project && isHomologacaoProject(project));
+      if (project && !isHomologacaoSignature) {
+        res.status(404).json({ message: "Documento de assinatura de homologação não encontrado." });
+        return;
+      }
+    }
+    if (isHomologacaoSignature) {
+      if (mimetype !== "application/pdf") {
+        res.status(400).json({ message: "Os documentos para assinatura devem estar em PDF." });
+        return;
+      }
+      if (doc.signatureApplicable === false) {
+        res.status(409).json({ message: "Este documento foi marcado como não aplicável." });
+        return;
+      }
+      if (doc.name.toLocaleLowerCase("pt-BR").includes("rateio") && doc.signatureApplicable !== true) {
+        res.status(409).json({ message: "Confirme que o Rateio se aplica antes de anexar o documento." });
+        return;
+      }
+      if (
+        ["preparing", "sent", "signed", "client_signed_pending_review", "refused", "expired"].includes(doc.signatureStatus ?? "")
+        || (doc.fileUrl && doc.signatureStatus !== "awaiting_release")
+      ) {
+        res.status(409).json({ message: "Só é possível anexar ou substituir antes da liberação para assinatura." });
+        return;
+      }
+    }
+
     const uploadURL = await objectStorage.getObjectEntityUploadURL();
     const objectPath = objectStorage.normalizeObjectEntityPath(uploadURL);
     const gcsRes = await fetch(uploadURL, { method: "PUT", body: buffer, headers: { "Content-Type": mimetype } });
@@ -473,7 +510,24 @@ router.post("/admin/documents/:id/upload", requireAdmin, uploadSingle, async (re
 
     const fileUrl = `/api/storage${objectPath}`;
     const [updated] = await db.update(documentsTable)
-      .set({ fileUrl, objectPath, uploadedAt: new Date(), type: "available_download" })
+      .set({
+        fileUrl,
+        objectPath,
+        uploadedAt: new Date(),
+        type: "available_download",
+        ...(isHomologacaoSignature ? {
+          signatureStatus: "awaiting_release",
+          signatureDeliveryMode: null,
+          signatureApplicable: doc.signatureApplicable,
+          signatureReleasedAt: null,
+          signatureSignedAt: null,
+          signatureOriginalObjectPath: null,
+          signatureResubmissionObjectPath: null,
+          clicksignEnvelopeId: null,
+          clicksignDocumentId: null,
+          clicksignSignerId: null,
+        } : {}),
+      })
       .where(eq(documentsTable.id, id)).returning();
 
     await autoAdvanceHomologacao(doc.projectId);

@@ -193,17 +193,25 @@ router.get("/homologacao/concessionarias", requireHomologacao, async (req, res) 
         id: concessionariaDocumentsTable.id,
         concessionariaId: concessionariaDocumentsTable.concessionariaId,
         name: concessionariaDocumentsTable.name,
+        title: concessionariaDocumentsTable.title,
         contentType: concessionariaDocumentsTable.contentType,
+        sourceUrl: concessionariaDocumentsTable.sourceUrl,
+        versionLabel: concessionariaDocumentsTable.versionLabel,
+        referenceDate: concessionariaDocumentsTable.referenceDate,
       }).from(concessionariaDocumentsTable).orderBy(asc(concessionariaDocumentsTable.id)),
     ]);
     res.json(rows.map((row) => ({
       ...row,
       documents: documents
         .filter((document) => document.concessionariaId === row.id)
-        .map(({ id, name, contentType }) => ({
+        .map(({ id, name, title, contentType, sourceUrl, versionLabel, referenceDate }) => ({
           id,
           name,
+          title,
           contentType,
+          sourceUrl,
+          versionLabel,
+          referenceDate,
           downloadUrl: `/api/homologacao/concessionarias/${row.id}/documents/${id}/download`,
         })),
     })));
@@ -1515,7 +1523,11 @@ router.get("/homologacao/projects/:id", requireHomologacao, async (req, res) => 
       ? await db.select({
           id: concessionariaDocumentsTable.id,
           name: concessionariaDocumentsTable.name,
+          title: concessionariaDocumentsTable.title,
           contentType: concessionariaDocumentsTable.contentType,
+          sourceUrl: concessionariaDocumentsTable.sourceUrl,
+          versionLabel: concessionariaDocumentsTable.versionLabel,
+          referenceDate: concessionariaDocumentsTable.referenceDate,
         }).from(concessionariaDocumentsTable)
           .where(eq(concessionariaDocumentsTable.concessionariaId, concessionaria.id))
           .orderBy(asc(concessionariaDocumentsTable.id))

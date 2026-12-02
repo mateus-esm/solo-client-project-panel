@@ -60,7 +60,16 @@ interface ProjectDetail {
     portalUrl: string | null;
     links: Array<{ label: string; url: string }> | null;
     contacts: Array<{ name: string; role?: string | null; phone?: string | null; email?: string | null; notes?: string | null }> | null;
-    documents: Array<{ id: number; name: string; contentType: string; downloadUrl: string }>;
+    documents: Array<{
+      id: number;
+      name: string;
+      title: string;
+      contentType: string;
+      sourceUrl: string | null;
+      versionLabel: string | null;
+      referenceDate: string | null;
+      downloadUrl: string;
+    }>;
   } | null;
   checklist: Array<{ id: number }>;
   documents: Document[];
@@ -776,7 +785,24 @@ export default function HomologacaoProjetoPage() {
           <div className="flex flex-wrap gap-x-5 gap-y-2 text-sm">
             {concessionaria.trackingUrl && <a href={concessionaria.trackingUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 text-primary hover:underline"><ExternalLink className="h-4 w-4" /> Acompanhamento de solicitações</a>}
             {concessionaria.portalUrl && <a href={concessionaria.portalUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 text-primary hover:underline"><ExternalLink className="h-4 w-4" /> Portal de acesso</a>}
-            {concessionaria.links?.map((link, index) => <a key={index} href={link.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 text-primary hover:underline"><ExternalLink className="h-4 w-4" /> {link.label}</a>)}
+            {concessionaria.links?.map((link, index) => {
+              const isNewAccessForm = /novo formulário de acesso/i.test(link.label);
+              return (
+                <a
+                  key={index}
+                  href={link.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className={isNewAccessForm
+                    ? "inline-flex min-h-10 items-center gap-2 rounded-xl border border-primary/30 bg-primary/10 px-3 text-sm font-medium text-primary hover:bg-primary/20"
+                    : "inline-flex items-center gap-1.5 text-primary hover:underline"}
+                  data-testid={isNewAccessForm ? `button-project-new-access-form-${project.id}` : undefined}
+                >
+                  <ExternalLink className="h-4 w-4" />
+                  {link.label}
+                </a>
+              );
+            })}
           </div>
           {(concessionaria.contacts?.length ?? 0) > 0 && (
             <div className="mt-5 border-t border-white/5 pt-4">
@@ -799,10 +825,23 @@ export default function HomologacaoProjetoPage() {
               <h3 className="mb-3 text-xs font-medium uppercase tracking-wide text-muted-foreground">Normas e manuais</h3>
               <div className="space-y-2">
                 {concessionaria.documents.map((document) => (
-                  <a key={document.id} href={document.downloadUrl} className="flex min-h-11 items-center justify-between gap-3 rounded-xl bg-background/50 px-3 py-2 text-sm hover:bg-background" data-testid={`link-project-concessionaria-document-${document.id}`}>
-                    <span className="flex min-w-0 items-center gap-2 truncate text-foreground"><FileText className="h-4 w-4 shrink-0 text-primary" />{document.name}</span>
-                    <Download className="h-4 w-4 shrink-0 text-muted-foreground" />
-                  </a>
+                  <div key={document.id} className="rounded-xl bg-background/50 px-3 py-2" data-testid={`link-project-concessionaria-document-${document.id}`}>
+                    <div className="flex min-h-11 items-center justify-between gap-3">
+                      <a href={document.downloadUrl} className="flex min-w-0 items-center gap-2 truncate text-sm text-foreground hover:text-primary">
+                        <FileText className="h-4 w-4 shrink-0 text-primary" />{document.title}
+                      </a>
+                      <a href={document.downloadUrl} aria-label={`Baixar ${document.title}`} className="shrink-0 text-muted-foreground hover:text-primary">
+                        <Download className="h-4 w-4" />
+                      </a>
+                    </div>
+                    <p className="ml-6 text-[11px] text-muted-foreground">
+                      {document.versionLabel ? `${document.versionLabel} · ` : ""}
+                      {document.referenceDate ? new Date(`${document.referenceDate}T00:00:00`).toLocaleDateString("pt-BR") : ""}
+                      {document.versionLabel || document.referenceDate ? " · " : ""}
+                      {document.name}
+                    </p>
+                    {document.sourceUrl && <a href={document.sourceUrl} target="_blank" rel="noreferrer" className="ml-6 inline-flex items-center gap-1 text-[11px] text-muted-foreground hover:text-primary"><ExternalLink className="h-3 w-3" />Fonte oficial</a>}
+                  </div>
                 ))}
               </div>
             </div>

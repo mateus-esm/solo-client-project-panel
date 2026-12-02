@@ -1,7 +1,7 @@
 import { useState, useEffect } from "react";
 import { Link, useRoute, useLocation } from "wouter";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Zap, MapPin, Wallet, TrendingUp, Wrench, FileCheck2, Package, ClipboardList, Mail, MessageCircle, Loader2, CheckCircle2, Eye } from "lucide-react";
+import { ArrowLeft, Zap, MapPin, Wallet, TrendingUp, Wrench, FileCheck2, Package, ClipboardList, Mail, MessageCircle, Loader2, CheckCircle2, Eye, Upload } from "lucide-react";
 import { InternalLayout } from "@/components/internal-layout";
 import { ProcessoFicha } from "@/components/processo-ficha";
 import { ChecklistGroups } from "@/components/checklist-groups";
@@ -422,7 +422,7 @@ function SignatureDocumentRow({
   const queryClient = useQueryClient();
   const status = document.signatureStatus ?? (document.fileUrl ? "awaiting_release" : "pending");
   const labels: Record<string, string> = {
-    pending: "Aguardando anexo do técnico",
+    pending: "Aguardando anexo",
     awaiting_release: "Aguardando liberação",
     preparing: "Preparando envelope",
     sent: "Enviado para assinatura",
@@ -509,9 +509,49 @@ function SignatureDocumentRow({
     onError: (err: Error) =>
       toast({ title: "Não foi possível atualizar o Rateio", description: err.message, variant: "destructive" }),
   });
+  const markApplicable = useMutation({
+    mutationFn: () => api.post(
+      `/internal/projects/${projectId}/documents/${document.id}/mark-applicable`,
+      {},
+    ),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: invalidateKey });
+      queryClient.invalidateQueries({ queryKey: ["homologacao-kanban"] });
+      toast({ title: "Rateio marcado como aplicável" });
+    },
+    onError: (err: Error) =>
+      toast({ title: "Não foi possível atualizar o Rateio", description: err.message, variant: "destructive" }),
+  });
+  const uploadDocument = useMutation({
+    mutationFn: async (file: File) => {
+      if (file.type !== "application/pdf") {
+        throw new Error("Os documentos para assinatura devem estar em PDF.");
+      }
+      const form = new FormData();
+      form.append("file", file);
+      const response = await fetch(`/api/admin/documents/${document.id}/upload`, {
+        method: "POST",
+        credentials: "include",
+        body: form,
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.message ?? "Não foi possível anexar o documento.");
+      return result;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: invalidateKey });
+      queryClient.invalidateQueries({ queryKey: ["homologacao-kanban"] });
+      toast({ title: "Documento anexado", description: "Revise o arquivo antes de liberá-lo para o cliente." });
+    },
+    onError: (err: Error) => toast({ title: "Falha no envio", description: err.message, variant: "destructive" }),
+  });
   const canRelease = Boolean(document.fileUrl)
     && ["awaiting_release", "refused", "expired"].includes(status)
     && document.signatureApplicable !== false;
+  const canUpload = ["pending", "awaiting_release"].includes(status)
+    && (!document.fileUrl || status === "awaiting_release")
+    && document.signatureApplicable !== false
+    && (!/rateio/i.test(document.name) || document.signatureApplicable === true);
 
   return (
     <div className="rounded-2xl border border-white/5 bg-background/50 p-4">
@@ -538,6 +578,24 @@ function SignatureDocumentRow({
             <a href={document.fileUrl} target="_blank" rel="noreferrer" className="text-xs text-primary hover:underline">
               Abrir documento
             </a>
+          )}
+          {canUpload && (
+            <label className={`inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-primary/25 px-2.5 text-xs font-medium text-primary hover:bg-primary/10 ${uploadDocument.isPending ? "pointer-events-none opacity-50" : ""}`}>
+              {uploadDocument.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Upload className="h-3.5 w-3.5" />}
+              {uploadDocument.isPending ? "Enviando…" : document.fileUrl ? "Substituir PDF" : "Anexar PDF"}
+              <input
+                type="file"
+                accept=".pdf,application/pdf"
+                className="sr-only"
+                disabled={uploadDocument.isPending}
+                onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  if (file) uploadDocument.mutate(file);
+                  event.target.value = "";
+                }}
+                aria-label={`Anexar ${document.name} em PDF`}
+              />
+            </label>
           )}
           {document.signatureOriginalObjectPath && (
             <a
@@ -597,6 +655,11 @@ function SignatureDocumentRow({
           {/rateio/i.test(document.name) && !["sent", "signed", "client_signed_pending_review", "not_applicable"].includes(status) && (
             <Button size="sm" variant="outline" disabled={markNotApplicable.isPending} onClick={() => markNotApplicable.mutate()}>
               Marcar não aplicável
+            </Button>
+          )}
+          {/rateio/i.test(document.name) && document.signatureApplicable !== true && !["preparing", "sent", "signed", "client_signed_pending_review"].includes(status) && (
+            <Button size="sm" variant="outline" disabled={markApplicable.isPending} onClick={() => markApplicable.mutate()}>
+              Marcar aplicável
             </Button>
           )}
         </div>

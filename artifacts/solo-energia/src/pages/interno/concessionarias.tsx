@@ -10,7 +10,16 @@ import { api } from "@/lib/internal-api";
 
 type LinkItem = { label: string; url: string };
 type Contact = { name: string; role?: string | null; phone?: string | null; email?: string | null; notes?: string | null };
-type ConcessionariaDocument = { id: number; name: string; contentType: string; createdAt: string };
+type ConcessionariaDocument = {
+  id: number;
+  name: string;
+  title: string;
+  contentType: string;
+  sourceUrl: string | null;
+  versionLabel: string | null;
+  referenceDate: string | null;
+  createdAt: string;
+};
 type Concessionaria = {
   id: number;
   name: string;
@@ -47,6 +56,11 @@ function ConcessionariaEditor({
 }) {
   const [draft, setDraft] = useState<Draft>(value);
   const [documents, setDocuments] = useState<ConcessionariaDocument[]>(initialDocuments);
+  const [referenceFile, setReferenceFile] = useState<File | null>(null);
+  const [referenceTitle, setReferenceTitle] = useState("");
+  const [referenceSourceUrl, setReferenceSourceUrl] = useState("");
+  const [referenceVersion, setReferenceVersion] = useState("");
+  const [referenceDate, setReferenceDate] = useState("");
   const [savingError, setSavingError] = useState("");
   const queryClient = useQueryClient();
   const { toast } = useToast();
@@ -72,10 +86,15 @@ function ConcessionariaEditor({
     onError: (error: Error) => setSavingError(error.message),
   });
   const uploadDocument = useMutation({
-    mutationFn: async (file: File) => {
+    mutationFn: async () => {
       if (!savedId) throw new Error("Salve a concessionária antes de anexar documentos.");
+      if (!referenceFile || !referenceTitle.trim()) throw new Error("Informe um título e selecione um arquivo.");
       const body = new FormData();
-      body.append("file", file);
+      body.append("file", referenceFile);
+      body.append("title", referenceTitle.trim());
+      body.append("sourceUrl", referenceSourceUrl.trim());
+      body.append("versionLabel", referenceVersion.trim());
+      body.append("referenceDate", referenceDate);
       const response = await fetch(`/api/internal/concessionarias/${savedId}/documents`, {
         method: "POST",
         credentials: "include",
@@ -87,6 +106,11 @@ function ConcessionariaEditor({
     },
     onSuccess: (document) => {
       setDocuments((items) => [...items, document]);
+      setReferenceFile(null);
+      setReferenceTitle("");
+      setReferenceSourceUrl("");
+      setReferenceVersion("");
+      setReferenceDate("");
       void queryClient.invalidateQueries({ queryKey: ["internal-concessionarias"] });
       toast({ title: "Documento anexado" });
     },
@@ -173,21 +197,58 @@ function ConcessionariaEditor({
             <h3 className="text-sm font-medium">Normas e manuais</h3>
             <p className="text-xs text-muted-foreground">PDF, JPG ou PNG · até 10 MB por arquivo</p>
           </div>
-          <label className="inline-flex cursor-pointer items-center gap-2 rounded-md border border-white/10 px-3 py-2 text-xs hover:bg-white/5">
+        </div>
+        {!savedId && <p className="text-xs text-muted-foreground">Salve o cadastro antes de anexar documentos.</p>}
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label className="space-y-1.5 sm:col-span-2">
+            <Label>Título da referência *</Label>
+            <Input value={referenceTitle} onChange={(e) => setReferenceTitle(e.target.value)} placeholder="Ex.: Norma de acesso à geração distribuída" maxLength={180} data-testid="input-concessionaria-document-title" />
+          </label>
+          <label className="space-y-1.5 sm:col-span-2">
+            <Label>Link oficial de origem</Label>
+            <Input type="url" value={referenceSourceUrl} onChange={(e) => setReferenceSourceUrl(e.target.value)} placeholder="https://..." data-testid="input-concessionaria-document-source" />
+          </label>
+          <label className="space-y-1.5">
+            <Label>Versão</Label>
+            <Input value={referenceVersion} onChange={(e) => setReferenceVersion(e.target.value)} placeholder="Ex.: Revisão 3" maxLength={100} data-testid="input-concessionaria-document-version" />
+          </label>
+          <label className="space-y-1.5">
+            <Label>Data da referência</Label>
+            <Input type="date" value={referenceDate} onChange={(e) => setReferenceDate(e.target.value)} data-testid="input-concessionaria-document-date" />
+          </label>
+          <label className="flex min-h-10 cursor-pointer items-center gap-2 rounded-md border border-white/10 px-3 py-2 text-xs hover:bg-white/5 sm:col-span-2">
             <Upload className="h-4 w-4" />
-            {uploadDocument.isPending ? "Enviando…" : "Anexar arquivo"}
+            {referenceFile?.name ?? "Escolher PDF ou imagem"}
             <input type="file" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png" className="sr-only" disabled={!savedId || uploadDocument.isPending} onChange={(e) => {
-              const file = e.target.files?.[0];
-              if (file) uploadDocument.mutate(file);
+              setReferenceFile(e.target.files?.[0] ?? null);
               e.currentTarget.value = "";
             }} data-testid="input-upload-concessionaria-document" />
           </label>
+          <div className="sm:col-span-2">
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={!savedId || !referenceFile || !referenceTitle.trim() || uploadDocument.isPending}
+              onClick={() => uploadDocument.mutate()}
+              data-testid="button-save-concessionaria-document"
+            >
+              <Upload className="h-4 w-4" />
+              {uploadDocument.isPending ? "Enviando…" : "Anexar referência"}
+            </Button>
+          </div>
         </div>
-        {!savedId && <p className="text-xs text-muted-foreground">Salve o cadastro antes de anexar documentos.</p>}
         {[...documents].map((document) => (
           <div key={document.id} className="flex items-center justify-between gap-2 rounded-lg bg-background/50 px-3 py-2" data-testid={`row-concessionaria-document-${document.id}`}>
-            <a href={`/api/internal/concessionarias/${savedId}/documents/${document.id}/download`} className="flex min-w-0 items-center gap-2 truncate text-sm text-primary hover:underline" target="_blank" rel="noreferrer"><FileText className="h-4 w-4 shrink-0" />{document.name}</a>
-            <Button variant="ghost" size="icon" aria-label={`Excluir ${document.name}`} disabled={deleteDocument.isPending} onClick={() => deleteDocument.mutate(document.id)} data-testid={`button-delete-concessionaria-document-${document.id}`}><Trash2 /></Button>
+            <div className="min-w-0">
+              <a href={`/api/internal/concessionarias/${savedId}/documents/${document.id}/download`} className="flex items-center gap-2 truncate text-sm text-primary hover:underline" target="_blank" rel="noreferrer"><FileText className="h-4 w-4 shrink-0" />{document.title}</a>
+              <p className="ml-6 truncate text-[11px] text-muted-foreground">
+                {document.name}
+                {document.versionLabel ? ` · ${document.versionLabel}` : ""}
+                {document.referenceDate ? ` · ${new Date(`${document.referenceDate}T00:00:00`).toLocaleDateString("pt-BR")}` : ""}
+              </p>
+              {document.sourceUrl && <a href={document.sourceUrl} target="_blank" rel="noreferrer" className="ml-6 inline-flex items-center gap-1 text-[11px] text-muted-foreground hover:text-primary"><ExternalLink className="h-3 w-3" />Origem oficial</a>}
+            </div>
+            <Button variant="ghost" size="icon" aria-label={`Excluir ${document.title}`} disabled={deleteDocument.isPending} onClick={() => deleteDocument.mutate(document.id)} data-testid={`button-delete-concessionaria-document-${document.id}`}><Trash2 /></Button>
           </div>
         ))}
       </div>

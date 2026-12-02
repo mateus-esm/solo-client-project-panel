@@ -4,6 +4,7 @@ import {
   clientIntakeSubmissionsTable,
   documentsTable,
   isHomologacaoSignatureDocumentName,
+  isHomologacaoProject,
   projectsTable,
   whatsappGroupsTable,
 } from "@workspace/db/schema";
@@ -47,7 +48,7 @@ router.post("/projects/:projectId/documents/:documentId/release", async (req, re
     return;
   }
   if (!document.objectPath || !document.fileUrl) {
-    res.status(409).json({ message: "O técnico ainda não anexou o documento." });
+    res.status(409).json({ message: "O documento ainda não foi anexado." });
     return;
   }
   if (document.signatureApplicable === false) {
@@ -382,6 +383,42 @@ router.post("/projects/:projectId/documents/:documentId/mark-not-applicable", as
   }).where(eq(documentsTable.id, documentId)).returning();
   await autoAdvanceHomologacao(projectId);
   res.json({ id: updated.id, signatureApplicable: false, signatureStatus: updated.signatureStatus });
+});
+
+router.post("/projects/:projectId/documents/:documentId/mark-applicable", async (req, res) => {
+  const projectId = parseId(req.params.projectId);
+  const documentId = parseId(req.params.documentId);
+  if (!Number.isInteger(projectId) || !Number.isInteger(documentId)) {
+    res.status(400).json({ message: "Projeto ou documento inválido." });
+    return;
+  }
+  const [document] = await db.select().from(documentsTable).where(and(
+    eq(documentsTable.id, documentId),
+    eq(documentsTable.projectId, projectId),
+  )).limit(1);
+  if (!document || !/rateio/i.test(document.name) || !isHomologacaoSignatureDocumentName(document.name)) {
+    res.status(404).json({ message: "Documento de Rateio não encontrado." });
+    return;
+  }
+  const [project] = await db.select({
+    stage: projectsTable.stage,
+    subStage: projectsTable.subStage,
+    homologacaoTechnicianId: projectsTable.homologacaoTechnicianId,
+  }).from(projectsTable).where(eq(projectsTable.id, projectId)).limit(1);
+  if (!project || !isHomologacaoProject(project)) {
+    res.status(404).json({ message: "Projeto de homologação não encontrado." });
+    return;
+  }
+  if (["preparing", "sent", "signed", "client_signed_pending_review"].includes(document.signatureStatus ?? "")) {
+    res.status(409).json({ message: "O Rateio já está em um fluxo de assinatura." });
+    return;
+  }
+  const [updated] = await db.update(documentsTable).set({
+    signatureApplicable: true,
+    signatureStatus: document.fileUrl ? "awaiting_release" : "pending",
+  }).where(eq(documentsTable.id, documentId)).returning();
+  await autoAdvanceHomologacao(projectId);
+  res.json({ id: updated.id, signatureApplicable: true, signatureStatus: updated.signatureStatus });
 });
 
 export default router;
