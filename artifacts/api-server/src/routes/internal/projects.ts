@@ -48,6 +48,7 @@ import { sendWhatsApp } from "../../lib/notifications";
 import { ObjectStorageService } from "../../lib/objectStorage";
 import { sendText } from "../../lib/whatsmiau";
 import { expectedHomologacaoPaymentDate } from "../../lib/homologacao-finance";
+import { technicianDefaults, installerDefaults, applyProfileGroup } from "../../lib/team-assignment-defaults";
 import {
   buildClientIntakeInviteText,
   buildMessageWhatsAppText,
@@ -299,10 +300,14 @@ router.post("/projects", async (req, res) => {
     const stage = parsed.data.stage as PipelineStage;
     const subStage = defaultSubStage(stage);
     const patch = clientStepPatch(stage, subStage);
+    const assignment = parsed.data.homologacaoTechnicianId != null
+      ? await technicianDefaults(parsed.data.homologacaoTechnicianId, {}, req.body)
+      : null;
     const [project] = await db
       .insert(projectsTable)
-      .values({ ...parsed.data, subStage, ...patch })
+      .values({ ...parsed.data, ...assignment?.patch, subStage, ...patch })
       .returning();
+    await applyProfileGroup(project.id, "homologacao", assignment?.profile);
     if (project.stage === "projeto_homologacao" || (project.subStage ?? "").startsWith("homologacao_")) {
       await getOrCreateProcesso(project.id);
     }
@@ -619,12 +624,17 @@ router.patch("/projects/:id", async (req, res) => {
     // 2-3, switching to a homologação sub-etapa advances it to 3 — same as before).
     const patch =
       stageChanged || subStageChanged ? clientStepPatch(targetStage, targetSubStage) : {};
+    const assignment = parsed.data.homologacaoTechnicianId != null
+      && parsed.data.homologacaoTechnicianId !== current.homologacaoTechnicianId
+      ? await technicianDefaults(parsed.data.homologacaoTechnicianId, current, req.body)
+      : null;
 
     const [updated] = await db
       .update(projectsTable)
-      .set({ ...parsed.data, subStage: targetSubStage, ...patch })
+      .set({ ...parsed.data, ...assignment?.patch, subStage: targetSubStage, ...patch })
       .where(eq(projectsTable.id, id))
       .returning();
+    await applyProfileGroup(id, "homologacao", assignment?.profile);
 
     // Nome, telefone e e-mail moram nos dois lugares: no projeto (o portal do
     // cliente e o Jestor leem de lá) e no cliente, que é a identidade durável.
@@ -1404,11 +1414,13 @@ router.post("/checklist/:itemId/assign-service", async (req, res) => {
     }
 
     const d = parsed.data;
+    const assignment = await installerDefaults(d.equipeExecucao, {}, {});
     // Atomic: service creation and item completion succeed or fail together.
     const { service, updatedItem } = await db.transaction(async (tx) => {
       const [svc] = await tx
         .insert(servicesTable)
         .values({
+          ...assignment.patch,
           projectId: project.id,
           name: `${d.tipoServico} | ${project.clientName}`,
           tipoServico: d.tipoServico,
@@ -1438,6 +1450,7 @@ router.post("/checklist/:itemId/assign-service", async (req, res) => {
         .returning();
       return { service: svc, updatedItem: it };
     });
+    await applyProfileGroup(project.id, "instalacao", assignment.profile);
 
     if (d.notify && d.telefoneEquipe) {
       const dataStr = d.dataInicio

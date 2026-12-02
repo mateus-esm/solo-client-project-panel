@@ -94,6 +94,9 @@ export const projectsTable = pgTable("projects", {
   homologacaoPago: boolean("homologacao_pago").notNull().default(false),
   homologacaoFormaPagamento: text("homologacao_forma_pagamento"),
   homologacaoPix: text("homologacao_pix"),
+  homologacaoBankDetails: text("homologacao_bank_details"),
+  homologacaoContactEmail: text("homologacao_contact_email"),
+  homologacaoPhone: text("homologacao_phone"),
   sectionVisibility: jsonb("section_visibility").$type<SectionVisibility>().default(DEFAULT_SECTION_VISIBILITY),
   // Origem comercial — vem do negócio ganho no pipeline de vendas.
   consultorNome: text("consultor_nome"),

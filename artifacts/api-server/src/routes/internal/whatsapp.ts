@@ -56,6 +56,7 @@ import {
 } from "../../lib/whatsmiau";
 import { getClientIntakeUrl } from "../../lib/messaging";
 import { isAllowedClientIntakeDestination } from "../../lib/client-intake-invitation";
+import { resolveAssignedContactPhone } from "../../lib/profile-defaults";
 
 const router: IRouter = Router();
 const objectStorage = new ObjectStorageService();
@@ -351,14 +352,15 @@ router.get("/whatsapp/:projectId/contexto", async (req, res) => {
         .from(homologacaoTechniciansTable)
         .where(eq(homologacaoTechniciansTable.id, project.homologacaoTechnicianId));
       if (tecnico) {
-        const ok = tecnico.telefone && isPlausibleBrazilianPhone(tecnico.telefone);
+        const telefone = resolveAssignedContactPhone(project.homologacaoPhone, tecnico.telefone);
+        const ok = telefone && isPlausibleBrazilianPhone(telefone);
         destinos.push({
           id: "privado:homologacao",
           tipo: "privado",
           kind: "homologacao",
           label: `Privado — ${tecnico.nome}`,
-          jid: ok ? tecnico.telefone : null,
-          detalhe: ok ? (tecnico.telefone as string) : "Técnico sem telefone cadastrado",
+          jid: ok ? telefone : null,
+          detalhe: ok ? (telefone as string) : "Técnico sem telefone cadastrado",
           podeCriar: false,
         });
       }
@@ -590,7 +592,7 @@ router.post("/whatsapp/:projectId/enviar", async (req, res) => {
         .select({ nome: homologacaoTechniciansTable.name, telefone: homologacaoTechniciansTable.phone })
         .from(homologacaoTechniciansTable)
         .where(eq(homologacaoTechniciansTable.id, project.homologacaoTechnicianId));
-      target = tecnico?.telefone ?? null;
+      target = resolveAssignedContactPhone(project.homologacaoPhone, tecnico?.telefone);
       label = `Privado — ${tecnico?.nome ?? "técnico"}`;
       if (!target) {
         res.status(422).json({ message: "Técnico de homologação sem telefone cadastrado" });

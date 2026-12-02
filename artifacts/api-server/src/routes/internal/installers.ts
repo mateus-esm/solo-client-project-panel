@@ -16,6 +16,7 @@ import { z } from "zod/v4";
 import multer from "multer";
 import { hashPassword, verifyPassword } from "../../lib/installerAuth";
 import { ObjectStorageService } from "../../lib/objectStorage";
+import { profileDefaultsShape } from "../../lib/profile-defaults";
 
 const router: IRouter = Router();
 const objectStorage = new ObjectStorageService();
@@ -43,6 +44,10 @@ const accountColumns = {
   responsavelTelefone: installerAccountsTable.responsavelTelefone,
   pixKey: installerAccountsTable.pixKey,
   formaPagamento: installerAccountsTable.formaPagamento,
+  bankDetails: installerAccountsTable.bankDetails,
+  contactEmail: installerAccountsTable.contactEmail,
+  whatsappGroupJid: installerAccountsTable.whatsappGroupJid,
+  whatsappGroupName: installerAccountsTable.whatsappGroupName,
   createdAt: installerAccountsTable.createdAt,
 };
 
@@ -248,6 +253,7 @@ router.get("/installers/scorecard", async (req, res) => {
 // ─── Create installer account ─────────────────────────────────────────────────
 
 const createInstallerSchema = z.object({
+  ...profileDefaultsShape,
   name: z.string().min(1),
   email: z.string().email(),
   teamName: z.string().min(1),
@@ -256,8 +262,6 @@ const createInstallerSchema = z.object({
   cnpj: z.string().optional(),
   responsavelNome: z.string().optional(),
   responsavelTelefone: z.string().optional(),
-  pixKey: z.string().optional(),
-  formaPagamento: z.string().optional(),
 });
 
 router.post("/installers", async (req, res) => {
@@ -287,6 +291,7 @@ router.post("/installers", async (req, res) => {
 // ─── Update installer company details ─────────────────────────────────────────
 
 const updateInstallerSchema = z.object({
+  ...profileDefaultsShape,
   name: z.string().min(1).optional(),
   teamName: z.string().min(1).optional(),
   email: z.string().email().optional(),
@@ -295,8 +300,6 @@ const updateInstallerSchema = z.object({
   cnpj: z.string().nullish(),
   responsavelNome: z.string().nullish(),
   responsavelTelefone: z.string().nullish(),
-  pixKey: z.string().nullish(),
-  formaPagamento: z.string().nullish(),
 });
 
 router.patch("/installers/:id", async (req, res) => {

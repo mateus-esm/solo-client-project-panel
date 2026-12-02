@@ -607,7 +607,6 @@ const SAFE_PROJECT_DETAIL_FIELDS = {
   completionPercent: projectsTable.completionPercent,
   notes: projectsTable.notes,
   estimatedDate: projectsTable.estimatedDate,
-  homologacaoPix: projectsTable.homologacaoPix,
 } as const;
 
 function toSafeProject(p: typeof projectsTable.$inferSelect) {
@@ -825,6 +824,14 @@ router.get("/homologacao/financeiro", requireHomologacao, async (req: Authentica
       range,
       totals,
       projects: rows,
+      // Deliberate exception: only this authenticated technician's own defaults,
+      // never another account or the payment destination frozen on a project.
+      paymentDetails: (await db.select({
+        formaPagamento: homologacaoTechniciansTable.formaPagamento,
+        pixKey: homologacaoTechniciansTable.pixKey,
+        bankDetails: homologacaoTechniciansTable.bankDetails,
+      }).from(homologacaoTechniciansTable)
+        .where(eq(homologacaoTechniciansTable.id, techId)).limit(1))[0] ?? null,
     });
   } catch (err) {
     req.log.error({ err }, "Failed to build homologacao financeiro");

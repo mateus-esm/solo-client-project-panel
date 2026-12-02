@@ -151,6 +151,11 @@ export interface DashboardData {
 }
 
 export interface FinanceiroData {
+  paymentDetails: {
+    formaPagamento: string | null;
+    pixKey: string | null;
+    bankDetails: string | null;
+  } | null;
   period?: "all" | "week" | "month" | "custom";
   totals: { recebido: number; aReceber: number; total: number };
   projects: {

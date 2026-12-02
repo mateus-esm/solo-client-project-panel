@@ -77,6 +77,9 @@ interface FormState {
   outrosCustos: string;
   formaPagamento: string;
   pixConta: string;
+  bankDetails: string;
+  contactEmail: string;
+  contactPhone: string;
   execucaoServicoId: string;
 }
 
@@ -126,6 +129,9 @@ const EMPTY: FormState = {
   outrosCustos: "",
   formaPagamento: "",
   pixConta: "",
+  bankDetails: "",
+  contactEmail: "",
+  contactPhone: "",
   execucaoServicoId: NONE,
 };
 
@@ -629,6 +635,9 @@ export function ServicoFormDialog({
         outrosCustos: service.outrosCustos != null ? String(service.outrosCustos) : "",
         formaPagamento: service.formaPagamento ?? "",
         pixConta: service.pixConta ?? "",
+        bankDetails: service.bankDetails ?? "",
+        contactEmail: service.contactEmail ?? "",
+        contactPhone: service.contactPhone ?? "",
         execucaoServicoId: service.execucaoServicoId ? String(service.execucaoServicoId) : NONE,
       });
       setProposal({
@@ -673,8 +682,13 @@ export function ServicoFormDialog({
     valorFechado: form.valorFechado ? Number(form.valorFechado) : null,
     custoLogistica: form.custoLogistica ? Number(form.custoLogistica) : null,
     outrosCustos: form.outrosCustos ? Number(form.outrosCustos) : null,
-    formaPagamento: form.formaPagamento || null,
-    pixConta: form.pixConta || null,
+    // Omit untouched blanks on assignment so the API can apply profile defaults.
+    // Clearing a previously populated field still sends null.
+    formaPagamento: form.formaPagamento || (service?.formaPagamento ? null : undefined),
+    pixConta: form.pixConta || (service?.pixConta ? null : undefined),
+    bankDetails: form.bankDetails || (service?.bankDetails ? null : undefined),
+    contactEmail: form.contactEmail || (service?.contactEmail ? null : undefined),
+    contactPhone: form.contactPhone || (service?.contactPhone ? null : undefined),
     execucaoServicoId:
       form.tipoServico === "Visita Técnica" && form.execucaoServicoId !== NONE
         ? Number(form.execucaoServicoId)
@@ -945,6 +959,18 @@ export function ServicoFormDialog({
               <div>
                 <Label>Conta / chave PIX</Label>
                 <Input value={form.pixConta} onChange={set("pixConta")} />
+              </div>
+              <div>
+                <Label>Dados bancários da equipe</Label>
+                <Input value={form.bankDetails} onChange={set("bankDetails")} />
+              </div>
+              <div>
+                <Label>E-mail de contato da equipe</Label>
+                <Input type="email" value={form.contactEmail} onChange={set("contactEmail")} />
+              </div>
+              <div>
+                <Label>Telefone da equipe</Label>
+                <Input value={form.contactPhone} onChange={set("contactPhone")} />
               </div>
             </div>
           </div>

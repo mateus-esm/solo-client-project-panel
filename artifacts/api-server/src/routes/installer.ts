@@ -53,6 +53,7 @@ import {
   toTeamChain,
 } from "../lib/service-materials";
 import { EXECUTION_TEMPLATE_CODES } from "../lib/execution-templates";
+import { installerDefaults, applyProfileGroup } from "../lib/team-assignment-defaults";
 import {
   hashPassword,
   verifyPassword,
@@ -103,6 +104,10 @@ function toInstallerService(row: ServiceRow) {
     outrosCustos: _oc,
     propostaEquipeContaId: _proposalAccountId,
     contratoAssinadoContaId: _signedAccountId,
+    bankDetails: _bankDetails,
+    contactEmail: _contactEmail,
+    contactPhone: _contactPhone,
+    pixConta: _pixConta,
     ...safe
   } = row;
   const proposalUnassigned = ["enviada", "aceita", "recusada"].includes(row.propostaStatus);
@@ -110,7 +115,7 @@ function toInstallerService(row: ServiceRow) {
     ...safe,
     valorFechado: proposalUnassigned ? null : row.valorFechado,
     formaPagamento: proposalUnassigned ? null : row.formaPagamento,
-    pixConta: proposalUnassigned ? null : row.pixConta,
+    pixConta: null,
     comprovanteUrl: proposalUnassigned ? null : row.comprovanteUrl,
     contratoUrl: proposalUnassigned ? null : row.contratoUrl,
   };
@@ -721,9 +726,12 @@ router.post("/installer/services/:id/contract/sign", requireInstaller, async (re
       }
       if (service.contratoAssinadoEm) throw new Error("CONTRACT_ALREADY_SIGNED");
       const now = new Date();
+      const assignment = service.propostaEquipe
+        ? await installerDefaults(service.propostaEquipe, service, {}) : null;
       const [signed] = await tx
         .update(servicesTable)
         .set({
+          ...assignment?.patch,
           propostaStatus: "assinada",
           contratoStatus: "aceito",
           contratoAssinadoEm: now,
@@ -734,13 +742,22 @@ router.post("/installer/services/:id/contract/sign", requireInstaller, async (re
           contratoAceitoPor: parsed.data.fullName,
           equipeExecucao: service.propostaEquipe,
           valorFechado: service.propostaValor,
-          formaPagamento: service.propostaFormaPagamento,
+          // The signed proposal is authoritative. Defaults are only a fallback
+          // for genuinely unspecified terms, not a replacement for the agreement.
+          formaPagamento: service.propostaFormaPagamento?.trim()
+            || service.formaPagamento
+            || (assignment?.patch.formaPagamento as string | null | undefined)
+            || null,
           updatedAt: now,
         })
         .where(eq(servicesTable.id, id))
         .returning();
       return signed;
     });
+    if (updated.equipeExecucao) {
+      const assignment = await installerDefaults(updated.equipeExecucao, updated, {});
+      await applyProfileGroup(updated.projectId, "instalacao", assignment.profile);
+    }
     res.json(toInstallerService(updated));
   } catch (err) {
     if (err instanceof Error && err.message === "SERVICE_NOT_FOUND") {

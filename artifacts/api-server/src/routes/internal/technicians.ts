@@ -11,10 +11,12 @@ import { homologacaoTechniciansTable, homologacaoSessionsTable } from "@workspac
 import { eq, asc } from "drizzle-orm";
 import { z } from "zod/v4";
 import { hashPassword, verifyPassword } from "../../lib/homologacaoAuth";
+import { profileDefaultsShape } from "../../lib/profile-defaults";
 
 const router: IRouter = Router();
 
 const createSchema = z.object({
+  ...profileDefaultsShape,
   name: z.string().min(1),
   email: z.string().email(),
   password: z.string().min(8),
@@ -23,6 +25,7 @@ const createSchema = z.object({
 });
 
 const updateSchema = z.object({
+  ...profileDefaultsShape,
   name: z.string().min(1).optional(),
   phone: z.string().nullish(),
   email: z.string().email().optional(),
@@ -37,6 +40,12 @@ router.get("/technicians", async (req, res) => {
         name: homologacaoTechniciansTable.name,
         email: homologacaoTechniciansTable.email,
         phone: homologacaoTechniciansTable.phone,
+        formaPagamento: homologacaoTechniciansTable.formaPagamento,
+        pixKey: homologacaoTechniciansTable.pixKey,
+        bankDetails: homologacaoTechniciansTable.bankDetails,
+        contactEmail: homologacaoTechniciansTable.contactEmail,
+        whatsappGroupJid: homologacaoTechniciansTable.whatsappGroupJid,
+        whatsappGroupName: homologacaoTechniciansTable.whatsappGroupName,
         createdAt: homologacaoTechniciansTable.createdAt,
       })
       .from(homologacaoTechniciansTable)
@@ -55,16 +64,22 @@ router.post("/technicians", async (req, res) => {
       res.status(400).json({ message: "Dados inválidos", errors: parsed.error.issues });
       return;
     }
-    const { name, email, password, phone } = parsed.data;
+    const { name, email, password, phone, ...defaults } = parsed.data;
     const passwordHash = hashPassword(password);
     const [tech] = await db
       .insert(homologacaoTechniciansTable)
-      .values({ name, email: email.toLowerCase().trim(), passwordHash, phone: phone ?? null })
+      .values({ name, email: email.toLowerCase().trim(), passwordHash, phone: phone ?? null, ...defaults })
       .returning({
         id: homologacaoTechniciansTable.id,
         name: homologacaoTechniciansTable.name,
         email: homologacaoTechniciansTable.email,
         phone: homologacaoTechniciansTable.phone,
+        formaPagamento: homologacaoTechniciansTable.formaPagamento,
+        pixKey: homologacaoTechniciansTable.pixKey,
+        bankDetails: homologacaoTechniciansTable.bankDetails,
+        contactEmail: homologacaoTechniciansTable.contactEmail,
+        whatsappGroupJid: homologacaoTechniciansTable.whatsappGroupJid,
+        whatsappGroupName: homologacaoTechniciansTable.whatsappGroupName,
         createdAt: homologacaoTechniciansTable.createdAt,
       });
     res.status(201).json(tech);
@@ -109,6 +124,12 @@ router.patch("/technicians/:id", async (req, res) => {
           name: homologacaoTechniciansTable.name,
           email: homologacaoTechniciansTable.email,
           phone: homologacaoTechniciansTable.phone,
+          formaPagamento: homologacaoTechniciansTable.formaPagamento,
+          pixKey: homologacaoTechniciansTable.pixKey,
+          bankDetails: homologacaoTechniciansTable.bankDetails,
+          contactEmail: homologacaoTechniciansTable.contactEmail,
+          whatsappGroupJid: homologacaoTechniciansTable.whatsappGroupJid,
+          whatsappGroupName: homologacaoTechniciansTable.whatsappGroupName,
           createdAt: homologacaoTechniciansTable.createdAt,
         });
       if (rows.length > 0 && (password !== undefined || email !== undefined)) {

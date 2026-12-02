@@ -22,6 +22,7 @@ import { ObjectStorageService } from "../../lib/objectStorage";
 import { serviceChecklistKey } from "../../lib/service-checklists";
 import { loadExecution } from "../../lib/execution";
 import { sendServiceProposalSchema } from "../../lib/service-proposal";
+import { installerDefaults, applyProfileGroup } from "../../lib/team-assignment-defaults";
 
 import {
   loadMaterialChain,
@@ -230,7 +231,10 @@ router.post("/services", async (req, res) => {
         return;
       }
     }
-    const [service] = await db.insert(servicesTable).values(parsed.data).returning();
+    const assignment = parsed.data.equipeExecucao
+      ? await installerDefaults(parsed.data.equipeExecucao, {}, req.body) : null;
+    const [service] = await db.insert(servicesTable).values({ ...parsed.data, ...assignment?.patch }).returning();
+    await applyProfileGroup(service.projectId, "instalacao", assignment?.profile);
     res.status(201).json({ ...service, files: [] });
   } catch (err) {
     req.log.error({ err }, "Failed to create service");
@@ -478,15 +482,20 @@ router.patch("/services/:id", async (req, res) => {
         return;
       }
     }
+    const [before] = await db.select().from(servicesTable).where(eq(servicesTable.id, id));
+    const assignment = before && parsed.data.equipeExecucao
+      && parsed.data.equipeExecucao !== before.equipeExecucao
+      ? await installerDefaults(parsed.data.equipeExecucao, before, req.body) : null;
     const [service] = await db
       .update(servicesTable)
-      .set({ ...parsed.data, updatedAt: new Date() })
+      .set({ ...parsed.data, ...assignment?.patch, updatedAt: new Date() })
       .where(eq(servicesTable.id, id))
       .returning();
     if (!service) {
       res.status(404).json({ message: "Serviço não encontrado" });
       return;
     }
+    await applyProfileGroup(service.projectId, "instalacao", assignment?.profile);
     const files = await db
       .select()
       .from(serviceFilesTable)

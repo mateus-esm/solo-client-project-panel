@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { Link, useRoute, useLocation } from "wouter";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Zap, MapPin, Wallet, TrendingUp, Wrench, FileCheck2, Package, ClipboardList, Mail, MessageCircle, Loader2, CheckCircle2, Eye } from "lucide-react";
@@ -53,6 +53,8 @@ function HomologacaoAssignment({ project, invalidateKey }: { project: InternalPr
   const [valor, setValor] = useState(project.homologacaoValor != null ? String(project.homologacaoValor) : "");
   const [forma, setForma] = useState(project.homologacaoFormaPagamento ?? "");
   const [pix, setPix] = useState(project.homologacaoPix ?? "");
+  useEffect(() => { setForma(project.homologacaoFormaPagamento ?? ""); }, [project.homologacaoFormaPagamento]);
+  useEffect(() => { setPix(project.homologacaoPix ?? ""); }, [project.homologacaoPix]);
   const [showAcceptanceMessage, setShowAcceptanceMessage] = useState(false);
   const contractKey = ["internal-homologacao-contract", project.id, project.homologacaoTechnicianId];
   const { data: contractData } = useQuery<{
@@ -78,6 +80,8 @@ function HomologacaoAssignment({ project, invalidateKey }: { project: InternalPr
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: invalidateKey });
       queryClient.invalidateQueries({ queryKey: ["internal-homologacao-payment", project.id] });
+      queryClient.invalidateQueries({ queryKey: ["whatsapp-contexto", project.id] });
+      queryClient.invalidateQueries({ queryKey: ["whatsapp-grupos", project.id] });
       toast({ title: "Homologação atualizada" });
     },
     onError: (err: Error) => toast({ title: "Erro", description: err.message, variant: "destructive" }),
@@ -142,6 +146,19 @@ function HomologacaoAssignment({ project, invalidateKey }: { project: InternalPr
           <Input value={pix} onChange={(e) => setPix(e.target.value)}
             onBlur={() => patch.mutate({ homologacaoPix: pix || null })} className="mt-1" />
         </div>
+        {([
+          ["homologacaoBankDetails", "Dados bancários do técnico"],
+          ["homologacaoContactEmail", "E-mail de contato do técnico"],
+          ["homologacaoPhone", "Telefone do técnico"],
+        ] as const).map(([field, label]) => (
+          <div key={field}>
+            <Label className="text-xs text-muted-foreground">{label}</Label>
+            <Input key={`${project.id}:${project[field]}`} defaultValue={project[field] ?? ""}
+              onBlur={(e) => {
+                if (e.target.value !== (project[field] ?? "")) patch.mutate({ [field]: e.target.value || null });
+              }} className="mt-1" />
+          </div>
+        ))}
       </div>
       {project.homologacaoTechnicianId != null && (
         <HomologacaoPaymentPanel projectId={project.id} invalidateKey={invalidateKey} />

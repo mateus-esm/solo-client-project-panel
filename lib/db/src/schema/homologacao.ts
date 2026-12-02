@@ -18,6 +18,12 @@ export const homologacaoTechniciansTable = pgTable("homologacao_technicians", {
   passwordHash: text("password_hash").notNull(),
   // Entra no grupo de WhatsApp do processo quando atribuído ao projeto.
   phone: text("phone"),
+  formaPagamento: text("forma_pagamento"),
+  pixKey: text("pix_key"),
+  bankDetails: text("bank_details"),
+  contactEmail: text("contact_email"),
+  whatsappGroupJid: text("whatsapp_group_jid"),
+  whatsappGroupName: text("whatsapp_group_name"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 

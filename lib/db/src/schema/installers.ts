@@ -19,6 +19,10 @@ export const installerAccountsTable = pgTable("installer_accounts", {
   responsavelTelefone: text("responsavel_telefone"),
   pixKey: text("pix_key"),
   formaPagamento: text("forma_pagamento"),
+  bankDetails: text("bank_details"),
+  contactEmail: text("contact_email"),
+  whatsappGroupJid: text("whatsapp_group_jid"),
+  whatsappGroupName: text("whatsapp_group_name"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 

@@ -22,6 +22,7 @@ import {
 } from "@workspace/db/schema";
 import { eq, and, ne, desc } from "drizzle-orm";
 import { logger } from "./logger";
+import { resolveAssignedContactPhone } from "./profile-defaults";
 import { GRUPO_AVATAR_JPEG_BASE64 } from "./grupo-avatar";
 import { buildGroupSubject, buildGroupSubjectFull, pontuarGrupo } from "./whatsapp-subject";
 import {
@@ -98,7 +99,7 @@ export async function resolveParticipants(
   if (kind === "instalacao") {
     // Equipe do serviço de instalação mais recente do projeto.
     const [servico] = await db
-      .select({ equipe: servicesTable.equipeExecucao })
+      .select({ equipe: servicesTable.equipeExecucao, contactPhone: servicesTable.contactPhone })
       .from(servicesTable)
       .where(and(eq(servicesTable.projectId, projectId), ne(servicesTable.status, "Cancelado")))
       .orderBy(desc(servicesTable.id))
@@ -115,8 +116,9 @@ export async function resolveParticipants(
         .from(installerAccountsTable)
         .where(eq(installerAccountsTable.teamName, equipe))
         .limit(1);
-      if (conta?.telefone && isPlausibleBrazilianPhone(conta.telefone)) {
-        participantes.push({ phone: conta.telefone, papel: `Equipe ${conta.nome}` });
+      const telefone = resolveAssignedContactPhone(servico?.contactPhone, conta?.telefone);
+      if (telefone && isPlausibleBrazilianPhone(telefone)) {
+        participantes.push({ phone: telefone, papel: `Equipe ${conta?.nome ?? equipe}` });
       } else {
         avisos.push(`Equipe "${equipe}" está sem telefone do responsável cadastrado.`);
       }
@@ -134,8 +136,9 @@ export async function resolveParticipants(
         })
         .from(homologacaoTechniciansTable)
         .where(eq(homologacaoTechniciansTable.id, project.homologacaoTechnicianId));
-      if (tecnico?.telefone && isPlausibleBrazilianPhone(tecnico.telefone)) {
-        participantes.push({ phone: tecnico.telefone, papel: `Técnico ${tecnico.nome}` });
+      const telefone = resolveAssignedContactPhone(project.homologacaoPhone, tecnico?.telefone);
+      if (telefone && isPlausibleBrazilianPhone(telefone)) {
+        participantes.push({ phone: telefone, papel: `Técnico ${tecnico?.nome ?? "Homologação"}` });
       } else {
         avisos.push(`Técnico "${tecnico?.nome ?? "?"}" está sem telefone cadastrado.`);
       }

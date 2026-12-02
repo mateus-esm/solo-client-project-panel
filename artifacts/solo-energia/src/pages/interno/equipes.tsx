@@ -19,6 +19,7 @@ import { ReturnsPanel } from "@/components/service-returns";
 import { QualificationsSection, ScorecardBlock, GuidanceNote, PERIODS, useScorecards } from "@/components/team-qualifications";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { api, type TeamScorecard, type InstallerAccount, type TeamMember, type Technician } from "@/lib/internal-api";
+import { ProfileDefaultFields, emptyProfileDefaults, profileDefaultsForm } from "@/components/profile-default-fields";
 
 const QK = ["internal-installers"];
 
@@ -35,8 +36,7 @@ function NewTeamDialog() {
     cnpj: "",
     responsavelNome: "",
     responsavelTelefone: "",
-    pixKey: "",
-    formaPagamento: "",
+    ...emptyProfileDefaults,
   });
 
   const create = useMutation({
@@ -44,7 +44,7 @@ function NewTeamDialog() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: QK });
       setOpen(false);
-      setForm({ name: "", email: "", teamName: "", password: "", razaoSocial: "", cnpj: "", responsavelNome: "", responsavelTelefone: "", pixKey: "", formaPagamento: "" });
+      setForm({ name: "", email: "", teamName: "", password: "", razaoSocial: "", cnpj: "", responsavelNome: "", responsavelTelefone: "", ...emptyProfileDefaults });
       toast({ title: "Equipe cadastrada" });
     },
     onError: (e: Error) => toast({ title: "Erro", description: e.message, variant: "destructive" }),
@@ -74,9 +74,8 @@ function NewTeamDialog() {
             <div><Label>CNPJ</Label><Input value={form.cnpj} onChange={set("cnpj")} /></div>
             <div><Label>Responsável</Label><Input value={form.responsavelNome} onChange={set("responsavelNome")} /></div>
             <div><Label>Telefone do responsável</Label><Input value={form.responsavelTelefone} onChange={set("responsavelTelefone")} /></div>
-            <div><Label>Chave PIX</Label><Input value={form.pixKey} onChange={set("pixKey")} /></div>
-            <div><Label>Forma de pagamento</Label><Input value={form.formaPagamento} onChange={set("formaPagamento")} /></div>
           </div>
+          <ProfileDefaultFields value={form} onChange={(patch) => setForm((f) => ({ ...f, ...patch }))} />
         </div>
         <DialogFooter>
           <Button
@@ -138,8 +137,7 @@ function EditTeamDialog({ account }: { account: InstallerAccount }) {
     cnpj: account.cnpj ?? "",
     responsavelNome: account.responsavelNome ?? "",
     responsavelTelefone: account.responsavelTelefone ?? "",
-    pixKey: account.pixKey ?? "",
-    formaPagamento: account.formaPagamento ?? "",
+    ...profileDefaultsForm(account),
   });
   const [form, setForm] = useState(fromAccount);
   // Ao abrir, ressincroniza com o dado atual (evita sobrescrever edições salvas antes).
@@ -189,9 +187,8 @@ function EditTeamDialog({ account }: { account: InstallerAccount }) {
             <div><Label>CNPJ</Label><Input value={form.cnpj} onChange={set("cnpj")} /></div>
             <div><Label>Responsável</Label><Input value={form.responsavelNome} onChange={set("responsavelNome")} /></div>
             <div><Label>Telefone do responsável</Label><Input value={form.responsavelTelefone} onChange={set("responsavelTelefone")} /></div>
-            <div><Label>Chave PIX</Label><Input value={form.pixKey} onChange={set("pixKey")} /></div>
-            <div><Label>Forma de pagamento</Label><Input value={form.formaPagamento} onChange={set("formaPagamento")} /></div>
           </div>
+          <ProfileDefaultFields value={form} onChange={(patch) => setForm((f) => ({ ...f, ...patch }))} />
           <TestAccessSection endpoint={`/internal/installers/${account.id}/validate-auth`} email={account.email} />
         </div>
         <DialogFooter>
@@ -295,6 +292,7 @@ function TeamCard({ account, card }: { account: InstallerAccount; card?: TeamSco
             <p className="text-xs text-muted-foreground">Resp.: {account.responsavelNome}{account.responsavelTelefone ? ` · ${account.responsavelTelefone}` : ""}</p>
           )}
           {account.pixKey && <p className="text-xs text-muted-foreground">PIX: {account.pixKey}</p>}
+          {account.whatsappGroupJid && <p className="text-xs text-muted-foreground break-all">WhatsApp: {account.whatsappGroupName || account.whatsappGroupJid}</p>}
         </div>
         <div className="flex items-center">
           <EditTeamDialog account={account} />
@@ -330,14 +328,14 @@ function NewTechnicianDialog() {
   const qc = useQueryClient();
   const { toast } = useToast();
   const [open, setOpen] = useState(false);
-  const [form, setForm] = useState({ name: "", email: "", password: "" });
+  const [form, setForm] = useState({ name: "", email: "", password: "", phone: "", ...emptyProfileDefaults });
 
   const create = useMutation({
     mutationFn: () => api.post<Technician>("/internal/technicians", form),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: QK_TECH });
       setOpen(false);
-      setForm({ name: "", email: "", password: "" });
+      setForm({ name: "", email: "", password: "", phone: "", ...emptyProfileDefaults });
       toast({ title: "Técnico cadastrado" });
     },
     onError: (e: Error) => toast({ title: "Erro", description: e.message, variant: "destructive" }),
@@ -348,12 +346,14 @@ function NewTechnicianDialog() {
       <DialogTrigger asChild>
         <Button variant="secondary"><Plus className="w-4 h-4 mr-2" /> Novo técnico</Button>
       </DialogTrigger>
-      <DialogContent className="max-w-md">
+      <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
         <DialogHeader><DialogTitle>Cadastrar técnico de homologação</DialogTitle></DialogHeader>
         <div className="space-y-3">
           <div><Label>Nome *</Label><Input value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} /></div>
           <div><Label>E-mail de acesso *</Label><Input type="email" value={form.email} onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))} /></div>
           <div><Label>Senha *</Label><Input type="password" value={form.password} onChange={(e) => setForm((f) => ({ ...f, password: e.target.value }))} placeholder="mín. 8 caracteres" /></div>
+          <div><Label>Telefone (WhatsApp)</Label><Input value={form.phone} onChange={(e) => setForm((f) => ({ ...f, phone: e.target.value }))} /></div>
+          <ProfileDefaultFields value={form} onChange={(patch) => setForm((f) => ({ ...f, ...patch }))} />
         </div>
         <DialogFooter>
           <Button
@@ -377,6 +377,7 @@ function EditTechnicianDialog({ tech }: { tech: Technician }) {
     email: tech.email,
     phone: tech.phone ?? "",
     password: "",
+    ...profileDefaultsForm(tech),
   });
   const [form, setForm] = useState(fromTech);
   const handleOpenChange = (o: boolean) => {
@@ -390,6 +391,7 @@ function EditTechnicianDialog({ tech }: { tech: Technician }) {
         name: form.name,
         email: form.email,
         phone: form.phone || null,
+        ...profileDefaultsForm(form),
         ...(form.password ? { password: form.password } : {}),
       }),
     onSuccess: () => {
@@ -406,13 +408,14 @@ function EditTechnicianDialog({ tech }: { tech: Technician }) {
       <DialogTrigger asChild>
         <Button size="sm" variant="ghost" title="Editar técnico"><Pencil className="w-4 h-4" /></Button>
       </DialogTrigger>
-      <DialogContent className="max-w-md">
+      <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
         <DialogHeader><DialogTitle>Editar técnico</DialogTitle></DialogHeader>
         <div className="space-y-3">
           <div><Label>Nome *</Label><Input value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} /></div>
           <div><Label>E-mail de acesso *</Label><Input type="email" value={form.email} onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))} /></div>
           <div><Label>Telefone (WhatsApp)</Label><Input value={form.phone} onChange={(e) => setForm((f) => ({ ...f, phone: e.target.value }))} placeholder="ex: 5585999990000" /></div>
           <div><Label>Nova senha</Label><Input type="password" value={form.password} onChange={(e) => setForm((f) => ({ ...f, password: e.target.value }))} placeholder="deixe em branco p/ manter" /></div>
+          <ProfileDefaultFields value={form} onChange={(patch) => setForm((f) => ({ ...f, ...patch }))} />
           <TestAccessSection endpoint={`/internal/technicians/${tech.id}/validate-auth`} email={tech.email} />
         </div>
         <DialogFooter>
@@ -469,6 +472,7 @@ function TechniciansSection() {
               <div className="flex-1 min-w-0">
                 <p className="text-sm text-foreground truncate">{t.name}</p>
                 <p className="text-xs text-muted-foreground truncate">{t.email}</p>
+                {t.whatsappGroupJid && <p className="text-xs text-muted-foreground break-all">WhatsApp: {t.whatsappGroupName || t.whatsappGroupJid}</p>}
               </div>
               <EditTechnicianDialog tech={t} />
               <Button size="sm" variant="ghost" className="text-destructive" onClick={() => del.mutate(t.id)}>

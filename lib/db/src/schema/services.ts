@@ -30,6 +30,9 @@ export const servicesTable = pgTable("services", {
   outrosCustos: real("outros_custos"),
   formaPagamento: text("forma_pagamento"),
   pixConta: text("pix_conta"),
+  bankDetails: text("bank_details"),
+  contactEmail: text("contact_email"),
+  contactPhone: text("contact_phone"),
   comprovanteUrl: text("comprovante_url"),
   // Service-team proposal and in-app contract signature lifecycle.
   propostaEquipe: text("proposta_equipe"),

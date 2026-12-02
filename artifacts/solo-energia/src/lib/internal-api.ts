@@ -188,6 +188,9 @@ export interface InternalProject {
   homologacaoPago: boolean;
   homologacaoFormaPagamento: string | null;
   homologacaoPix: string | null;
+  homologacaoBankDetails: string | null;
+  homologacaoContactEmail: string | null;
+  homologacaoPhone: string | null;
   enelStatus?: string | null;
   enelStatusUpdatedAt?: string | null;
   homologacaoKanbanStage?: HomologacaoKanbanStage | null;
@@ -323,6 +326,10 @@ export interface ServiceQualityRating {
 }
 
 export interface InstallerAccount {
+  bankDetails: string | null;
+  contactEmail: string | null;
+  whatsappGroupJid: string | null;
+  whatsappGroupName: string | null;
   id: number;
   name: string;
   email: string;
@@ -468,6 +475,12 @@ export interface FinanceSummary {
 }
 
 export interface Technician {
+  formaPagamento: string | null;
+  pixKey: string | null;
+  bankDetails: string | null;
+  contactEmail: string | null;
+  whatsappGroupJid: string | null;
+  whatsappGroupName: string | null;
   id: number;
   name: string;
   email: string;
@@ -568,6 +581,9 @@ export interface ServiceItem {
   outrosCustos: number | null;
   formaPagamento: string | null;
   pixConta: string | null;
+  bankDetails: string | null;
+  contactEmail: string | null;
+  contactPhone: string | null;
   comprovanteUrl: string | null;
   contratoUrl: string | null;
   contratoStatus: string;

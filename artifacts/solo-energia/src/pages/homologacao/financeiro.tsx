@@ -128,6 +128,15 @@ export default function HomologacaoFinanceiroPage() {
         </div>
       ) : data ? (
         <>
+          <section className="mb-6 rounded-2xl border border-white/5 bg-card p-5">
+            <h2 className="mb-2 font-medium">Meus dados de pagamento</h2>
+            <p className="mb-3 text-xs text-muted-foreground">Somente leitura. Se houver algum erro, solicite a correção à administração.</p>
+            <dl className="grid gap-3 text-sm sm:grid-cols-3">
+              <div><dt className="text-muted-foreground">Forma de pagamento</dt><dd className="whitespace-pre-wrap break-words">{data.paymentDetails?.formaPagamento || "Não informado"}</dd></div>
+              <div><dt className="text-muted-foreground">Chave PIX</dt><dd className="whitespace-pre-wrap break-all">{data.paymentDetails?.pixKey || "Não informado"}</dd></div>
+              <div><dt className="text-muted-foreground">Dados bancários</dt><dd className="whitespace-pre-wrap break-words">{data.paymentDetails?.bankDetails || "Não informado"}</dd></div>
+            </dl>
+          </section>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3 mb-6">
             <div className="bg-card border border-white/5 rounded-2xl p-5">
               <p className="text-xs text-muted-foreground mb-1">Recebido</p>

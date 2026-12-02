@@ -703,7 +703,7 @@ export default function HomologacaoProjetoPage() {
       </div>
 
       {/* Pagamento do serviço de homologação */}
-      {(project.homologacaoValor != null || project.homologacaoFormaPagamento || project.homologacaoPix) && (
+      {(project.homologacaoValor != null || project.homologacaoFormaPagamento) && (
         <div className="bg-card border border-white/5 rounded-3xl p-6 mb-5">
           <h2 className="text-sm font-medium text-foreground mb-3">Pagamento do serviço</h2>
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
@@ -722,8 +722,8 @@ export default function HomologacaoProjetoPage() {
               <p className="text-foreground font-medium">{project.homologacaoFormaPagamento ?? "—"}</p>
             </div>
             <div className="bg-background/50 rounded-2xl p-4">
-              <p className="text-xs text-muted-foreground">Conta / PIX</p>
-              <p className="text-foreground font-medium truncate">{project.homologacaoPix ?? "—"}</p>
+              <p className="text-xs text-muted-foreground">Meus dados de pagamento</p>
+              <Link href="/homologacao/financeiro" className="text-primary text-sm">Consultar no Financeiro</Link>
             </div>
           </div>
         </div>
