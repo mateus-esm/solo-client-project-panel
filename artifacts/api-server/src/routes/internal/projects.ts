@@ -636,6 +636,24 @@ router.patch("/projects/:id", async (req, res) => {
       .returning();
     await applyProfileGroup(id, "homologacao", assignment?.profile);
 
+    // A identidade do cliente é usada também como nome do signatário no
+    // formulário de homologação. Manter os dois cadastros sincronizados evita
+    // que a Clicksign receba um nome antigo depois da edição no ERP.
+    if (parsed.data.clientName !== undefined && parsed.data.clientName !== current.clientName) {
+      const [intake] = await db.select({ data: clientIntakeSubmissionsTable.data })
+        .from(clientIntakeSubmissionsTable)
+        .where(eq(clientIntakeSubmissionsTable.projectId, id))
+        .limit(1);
+      if (intake) {
+        await db.update(clientIntakeSubmissionsTable)
+          .set({
+            data: { ...intake.data, nomeCompleto: parsed.data.clientName },
+            updatedAt: new Date(),
+          })
+          .where(eq(clientIntakeSubmissionsTable.projectId, id));
+      }
+    }
+
     // Nome, telefone e e-mail moram nos dois lugares: no projeto (o portal do
     // cliente e o Jestor leem de lá) e no cliente, que é a identidade durável.
     // Corrigir o telefone editando o projeto tem de valer no cadastro também —

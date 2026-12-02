@@ -29,6 +29,10 @@ function digits(value: unknown): string {
   return typeof value === "string" ? value.replace(/\D/g, "") : "";
 }
 
+function hasFirstAndLastName(value: string): boolean {
+  return value.trim().split(/\s+/).filter(Boolean).length >= 2;
+}
+
 router.post("/projects/:projectId/documents/:documentId/release", async (req, res) => {
   const projectId = parseId(req.params.projectId);
   const documentId = parseId(req.params.documentId);
@@ -68,6 +72,21 @@ router.post("/projects/:projectId/documents/:documentId/release", async (req, re
     return;
   }
 
+  const [intake] = await db.select({ data: clientIntakeSubmissionsTable.data })
+    .from(clientIntakeSubmissionsTable)
+    .where(eq(clientIntakeSubmissionsTable.projectId, projectId)).limit(1);
+  const clientData = intake?.data ?? {};
+  const submittedName = String(clientData.nomeCompleto ?? "").trim();
+  const clientName = hasFirstAndLastName(submittedName)
+    ? submittedName
+    : String(project.clientName ?? "").trim();
+  if (!hasFirstAndLastName(clientName)) {
+    res.status(400).json({
+      message: "Informe nome e sobrenome no cadastro do projeto ou no formulário do cliente antes de liberar a assinatura.",
+    });
+    return;
+  }
+
   const [locked] = await db.update(documentsTable).set({ signatureStatus: "preparing" })
     .where(and(
       eq(documentsTable.id, documentId),
@@ -79,11 +98,6 @@ router.post("/projects/:projectId/documents/:documentId/release", async (req, re
   }
 
   try {
-    const [intake] = await db.select({ data: clientIntakeSubmissionsTable.data })
-      .from(clientIntakeSubmissionsTable)
-      .where(eq(clientIntakeSubmissionsTable.projectId, projectId)).limit(1);
-    const clientData = intake?.data ?? {};
-    const clientName = String(clientData.nomeCompleto ?? project.clientName).trim();
     const clientEmail = String(clientData.email ?? project.clientEmail ?? "").trim();
     const phone = String(clientData.telefone ?? project.clientPhone ?? "");
     const clientDocument = digits(clientData.cpf ?? clientData.cnpj ?? "");

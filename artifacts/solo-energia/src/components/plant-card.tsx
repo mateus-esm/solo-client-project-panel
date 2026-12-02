@@ -9,6 +9,7 @@ import { useToast } from "@/hooks/use-toast";
 import { api, type Plant } from "@/lib/internal-api";
 
 const FIELDS: [keyof Plant, string, "text" | "number" | "password"][] = [
+  ["name", "Nome da usina", "text"],
   ["potenciaInstaladaKwp", "Potência instalada (kWp)", "number"],
   ["concessionaria", "Concessionária", "text"],
   ["enderecoInstalacao", "Endereço de instalação", "text"],
@@ -275,6 +276,7 @@ export function PlantCard({ projectId }: { projectId: number }) {
       ) : (
         <>
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+            {info("Usina", plant.name)}
             {info("Potência", plant.potenciaInstaladaKwp, " kWp")}
             {info("Concessionária", plant.concessionaria)}
             {info(

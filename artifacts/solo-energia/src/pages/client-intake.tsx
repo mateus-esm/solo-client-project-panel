@@ -327,16 +327,19 @@ export default function ClientIntake() {
   const { user } = useAuth();
   const readOnly = user?.isReadOnlyView === true;
   const [form, setForm] = useState<IntakeForm>(INITIAL_FORM);
+  const [savedForm, setSavedForm] = useState<IntakeForm>(INITIAL_FORM);
   const [errors, setErrors] = useState<Partial<Record<FieldName, string>>>({});
   const [loadState, setLoadState] = useState<"loading" | "ready" | "error">("loading");
   const [loadError, setLoadError] = useState<string | null>(null);
   const [submissionStatus, setSubmissionStatus] = useState<"draft" | "submitted">("draft");
+  const [editingSubmitted, setEditingSubmitted] = useState(false);
   const [saving, setSaving] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [lastSavedAt, setLastSavedAt] = useState<Date | null>(null);
   const [intakeDocuments, setIntakeDocuments] = useState<Document[]>([]);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [showOptional, setShowOptional] = useState(false);
+  const fieldsDisabled = readOnly || (submissionStatus === "submitted" && !editingSubmitted);
 
   const documents = intakeDocuments;
   const uploadedCount = documents.filter((document) => Boolean(document.fileUrl)).length;
@@ -355,9 +358,12 @@ export default function ClientIntake() {
       const response = await fetch("/api/client-intake", { credentials: "include" });
       if (!response.ok) throw new Error("Não foi possível carregar os dados do projeto.");
       const payload = (await response.json()) as IntakeResponse;
-      setForm(formFromResponse(payload));
+      const loadedForm = formFromResponse(payload);
+      setForm(loadedForm);
+      setSavedForm(loadedForm);
       setIntakeDocuments(Array.isArray(payload.documents) ? payload.documents : []);
       setSubmissionStatus(getSubmissionStatus(payload.submission));
+      setEditingSubmitted(false);
       setLoadState("ready");
     } catch (error) {
       setLoadError(getErrorMessage(error, "Não foi possível carregar a sua ficha."));
@@ -380,6 +386,9 @@ export default function ClientIntake() {
     requiredFields.forEach((field) => {
       if (!form[field].trim()) next[field] = "Preencha este campo para continuar.";
     });
+    if (form.nomeCompleto.trim() && form.nomeCompleto.trim().split(/\s+/).length < 2) {
+      next.nomeCompleto = "Informe nome e sobrenome para a assinatura.";
+    }
     if (form.tipoDocumento === "cpf" && !form.cpf.trim()) next.cpf = "Informe o CPF do titular.";
     if (form.tipoDocumento === "cnpj" && !form.cnpj.trim()) next.cnpj = "Informe o CNPJ do titular.";
     if (form.email && !/^\S+@\S+\.\S+$/.test(form.email)) next.email = "Confira o formato do e-mail.";
@@ -388,7 +397,13 @@ export default function ClientIntake() {
   };
 
   const saveDraft = async (announce = true) => {
-    if (readOnly) return;
+    if (readOnly || (submissionStatus === "submitted" && !editingSubmitted)) return;
+    const isCorrection = submissionStatus === "submitted";
+    if (isCorrection && !validate()) {
+      setSubmitError("Revise os campos destacados antes de salvar as correções.");
+      document.getElementById("dados-pessoais")?.scrollIntoView({ behavior: "smooth", block: "start" });
+      return;
+    }
     setSaving(true);
     setSubmitError(null);
     try {
@@ -402,9 +417,11 @@ export default function ClientIntake() {
         const data = (await response.json().catch(() => ({}))) as { message?: string };
         throw new Error(data.message || "Não foi possível salvar o rascunho.");
       }
-      setSubmissionStatus("draft");
+      setSavedForm(form);
+      setSubmissionStatus(isCorrection ? "submitted" : "draft");
+      setEditingSubmitted(false);
       setLastSavedAt(new Date());
-      if (announce) toast.success("Rascunho salvo.");
+      if (announce) toast.success(isCorrection ? "Correções salvas. Seus dados enviados foram atualizados." : "Rascunho salvo.");
     } catch (error) {
       const message = getErrorMessage(error, "Não foi possível salvar o rascunho.");
       setSubmitError(message);
@@ -417,6 +434,7 @@ export default function ClientIntake() {
   const submitForm = async (event: React.FormEvent) => {
     event.preventDefault();
     if (readOnly) return;
+    if (submissionStatus === "submitted") return;
     setSubmitError(null);
     if (!validate()) {
       setSubmitError("Revise os campos destacados antes de enviar.");
@@ -437,6 +455,8 @@ export default function ClientIntake() {
         throw new Error(data.message || "Não foi possível enviar os dados.");
       }
       setSubmissionStatus("submitted");
+      setSavedForm(form);
+      setEditingSubmitted(false);
       setLastSavedAt(new Date());
       toast.success("Dados enviados para a equipe Solo Energia.");
     } catch (error) {
@@ -519,35 +539,35 @@ export default function ClientIntake() {
               <SectionHeading eyebrow="01 · Quem está solicitando" title="Dados do titular" description="Usaremos estes dados para identificar o responsável pelo projeto e manter você informado." icon={UserRound} />
               <div className="grid gap-5 md:grid-cols-2">
                 <div className="md:col-span-2">
-                  <Field label="Nome completo" name="nomeCompleto" value={form.nomeCompleto} onChange={(value) => updateField("nomeCompleto", value)} error={errors.nomeCompleto} required placeholder="Como aparece no seu documento" autoComplete="name" disabled={readOnly || submissionStatus === "submitted"} />
+                  <Field label="Nome completo" name="nomeCompleto" value={form.nomeCompleto} onChange={(value) => updateField("nomeCompleto", value)} error={errors.nomeCompleto} required placeholder="Como aparece no seu documento" autoComplete="name" disabled={fieldsDisabled} />
                 </div>
                 <div className="space-y-2">
                   <Label className="text-sm font-semibold text-foreground/90">Tipo de documento <span className="text-primary">*</span></Label>
                   <div className="grid grid-cols-2 gap-2">
                     {(["cpf", "cnpj"] as const).map((type) => (
-                      <button key={type} type="button" disabled={readOnly || submissionStatus === "submitted"} onClick={() => updateField("tipoDocumento", type)} className={`h-12 rounded-xl border text-sm font-semibold transition ${form.tipoDocumento === type ? "border-primary/60 bg-primary/10 text-primary" : "border-white/[0.09] bg-background/55 text-muted-foreground hover:border-white/20"}`}>
+                      <button key={type} type="button" disabled={fieldsDisabled} onClick={() => updateField("tipoDocumento", type)} className={`h-12 rounded-xl border text-sm font-semibold transition ${form.tipoDocumento === type ? "border-primary/60 bg-primary/10 text-primary" : "border-white/[0.09] bg-background/55 text-muted-foreground hover:border-white/20"}`}>
                         {type.toUpperCase()}
                       </button>
                     ))}
                   </div>
                 </div>
-                <Field label="CPF" name="cpf" value={form.cpf} onChange={(value) => updateField("cpf", value)} error={errors.cpf} required={form.tipoDocumento === "cpf"} placeholder="000.000.000-00" disabled={readOnly || submissionStatus === "submitted" || form.tipoDocumento !== "cpf"} />
-                <Field label="CNPJ" name="cnpj" value={form.cnpj} onChange={(value) => updateField("cnpj", value)} error={errors.cnpj} required={form.tipoDocumento === "cnpj"} placeholder="00.000.000/0000-00" disabled={readOnly || submissionStatus === "submitted" || form.tipoDocumento !== "cnpj"} />
-                <Field label="RG ou CNH" name="rgCnh" value={form.rgCnh} onChange={(value) => updateField("rgCnh", value)} error={errors.rgCnh} required placeholder="Número do documento" disabled={readOnly || submissionStatus === "submitted"} />
+                <Field label="CPF" name="cpf" value={form.cpf} onChange={(value) => updateField("cpf", value)} error={errors.cpf} required={form.tipoDocumento === "cpf"} placeholder="000.000.000-00" disabled={fieldsDisabled || form.tipoDocumento !== "cpf"} />
+                <Field label="CNPJ" name="cnpj" value={form.cnpj} onChange={(value) => updateField("cnpj", value)} error={errors.cnpj} required={form.tipoDocumento === "cnpj"} placeholder="00.000.000/0000-00" disabled={fieldsDisabled || form.tipoDocumento !== "cnpj"} />
+                <Field label="RG ou CNH" name="rgCnh" value={form.rgCnh} onChange={(value) => updateField("rgCnh", value)} error={errors.rgCnh} required placeholder="Número do documento" disabled={fieldsDisabled} />
               </div>
             </motion.section>
 
             <motion.section variants={itemUp} initial="hidden" animate="show" className="rounded-3xl border border-white/[0.08] bg-card p-5 sm:p-8">
               <SectionHeading eyebrow="02 · Onde a energia acontece" title="Unidade consumidora" description="Esses dados nos ajudam a encontrar a instalação certa e preparar a documentação junto à concessionária." icon={MapPin} />
               <div className="grid gap-5 md:grid-cols-2">
-                <Field label="Titularidade da unidade consumidora" name="titularidadeUnidadeConsumidora" value={form.titularidadeUnidadeConsumidora} onChange={(value) => updateField("titularidadeUnidadeConsumidora", value)} error={errors.titularidadeUnidadeConsumidora} required hint="Nome que aparece na conta de energia." disabled={readOnly || submissionStatus === "submitted"} />
-                <Field label="Número da unidade consumidora" name="numeroUnidadeConsumidora" value={form.numeroUnidadeConsumidora} onChange={(value) => updateField("numeroUnidadeConsumidora", value)} error={errors.numeroUnidadeConsumidora} required placeholder="Número da sua conta de luz" disabled={readOnly || submissionStatus === "submitted"} />
+                <Field label="Titularidade da unidade consumidora" name="titularidadeUnidadeConsumidora" value={form.titularidadeUnidadeConsumidora} onChange={(value) => updateField("titularidadeUnidadeConsumidora", value)} error={errors.titularidadeUnidadeConsumidora} required hint="Nome que aparece na conta de energia." disabled={fieldsDisabled} />
+                <Field label="Número da unidade consumidora" name="numeroUnidadeConsumidora" value={form.numeroUnidadeConsumidora} onChange={(value) => updateField("numeroUnidadeConsumidora", value)} error={errors.numeroUnidadeConsumidora} required placeholder="Número da sua conta de luz" disabled={fieldsDisabled} />
                 <div className="md:col-span-2">
                   <Label htmlFor="enderecoInstalacao" className="text-sm font-semibold text-foreground/90">Endereço completo da instalação <span className="text-primary">*</span></Label>
-                  <Textarea id="enderecoInstalacao" name="enderecoInstalacao" value={form.enderecoInstalacao} onChange={(event) => updateField("enderecoInstalacao", event.target.value)} disabled={readOnly || submissionStatus === "submitted"} placeholder="Rua, número, complemento, bairro, cidade e estado" aria-invalid={Boolean(errors.enderecoInstalacao)} className={`mt-2 min-h-[104px] resize-y rounded-xl border-white/[0.09] bg-background/55 px-4 py-3 text-[15px] placeholder:text-muted-foreground/45 focus-visible:border-primary/70 focus-visible:ring-primary/20 ${errors.enderecoInstalacao ? "border-red-400/70" : ""}`} />
+                  <Textarea id="enderecoInstalacao" name="enderecoInstalacao" value={form.enderecoInstalacao} onChange={(event) => updateField("enderecoInstalacao", event.target.value)} disabled={fieldsDisabled} placeholder="Rua, número, complemento, bairro, cidade e estado" aria-invalid={Boolean(errors.enderecoInstalacao)} className={`mt-2 min-h-[104px] resize-y rounded-xl border-white/[0.09] bg-background/55 px-4 py-3 text-[15px] placeholder:text-muted-foreground/45 focus-visible:border-primary/70 focus-visible:ring-primary/20 ${errors.enderecoInstalacao ? "border-red-400/70" : ""}`} />
                   {errors.enderecoInstalacao && <p className="mt-1.5 text-xs text-red-300">{errors.enderecoInstalacao}</p>}
                 </div>
-                <Field label="Senha de acesso da unidade consumidora" name="senhaUnidadeConsumidora" value={form.senhaUnidadeConsumidora} onChange={(value) => updateField("senhaUnidadeConsumidora", value)} error={errors.senhaUnidadeConsumidora} required type="password" hint="A senha é usada somente para consultar dados do projeto." disabled={readOnly || submissionStatus === "submitted"} />
+                <Field label="Senha de acesso da unidade consumidora" name="senhaUnidadeConsumidora" value={form.senhaUnidadeConsumidora} onChange={(value) => updateField("senhaUnidadeConsumidora", value)} error={errors.senhaUnidadeConsumidora} required type="password" hint="A senha é usada somente para consultar dados do projeto." disabled={fieldsDisabled} />
                 <div className="flex items-end">
                   <div className="flex w-full items-start gap-2 rounded-xl border border-sky-300/15 bg-sky-300/[0.06] p-3 text-xs leading-relaxed text-sky-100/70">
                     <LockKeyhole className="mt-0.5 h-4 w-4 shrink-0 text-sky-300" />
@@ -560,8 +580,8 @@ export default function ClientIntake() {
             <motion.section variants={itemUp} initial="hidden" animate="show" className="rounded-3xl border border-white/[0.08] bg-card p-5 sm:p-8">
               <SectionHeading eyebrow="03 · Como falar com você" title="Contato principal" description="Vamos usar este contato para confirmar detalhes e avisar você sobre cada avanço." icon={CircleHelp} />
               <div className="grid gap-5 md:grid-cols-2">
-                <Field label="Telefone" name="telefone" value={form.telefone} onChange={(value) => updateField("telefone", value)} error={errors.telefone} required type="tel" placeholder="(00) 00000-0000" autoComplete="tel" disabled={readOnly || submissionStatus === "submitted"} />
-                <Field label="E-mail" name="email" value={form.email} onChange={(value) => updateField("email", value)} error={errors.email} required type="email" placeholder="voce@email.com" autoComplete="email" disabled={readOnly || submissionStatus === "submitted"} />
+                <Field label="Telefone" name="telefone" value={form.telefone} onChange={(value) => updateField("telefone", value)} error={errors.telefone} required type="tel" placeholder="(00) 00000-0000" autoComplete="tel" disabled={fieldsDisabled} />
+                <Field label="E-mail" name="email" value={form.email} onChange={(value) => updateField("email", value)} error={errors.email} required type="email" placeholder="voce@email.com" autoComplete="email" disabled={fieldsDisabled} />
               </div>
             </motion.section>
 
@@ -580,8 +600,8 @@ export default function ClientIntake() {
                 {showOptional && (
                   <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }} className="overflow-hidden">
                     <div className="grid gap-5 border-t border-white/[0.07] pt-6 mt-6 md:grid-cols-2">
-                      <Field label="Número da unidade de rateio" name="numeroUnidadeConsumidoraRateio" value={form.numeroUnidadeConsumidoraRateio} onChange={(value) => updateField("numeroUnidadeConsumidoraRateio", value)} placeholder="Número da unidade adicional" disabled={readOnly || submissionStatus === "submitted"} />
-                      <Field label="Senha de acesso da unidade de rateio" name="senhaUnidadeConsumidoraRateio" value={form.senhaUnidadeConsumidoraRateio} onChange={(value) => updateField("senhaUnidadeConsumidoraRateio", value)} type="password" placeholder="Senha da unidade adicional" disabled={readOnly || submissionStatus === "submitted"} />
+                      <Field label="Número da unidade de rateio" name="numeroUnidadeConsumidoraRateio" value={form.numeroUnidadeConsumidoraRateio} onChange={(value) => updateField("numeroUnidadeConsumidoraRateio", value)} placeholder="Número da unidade adicional" disabled={fieldsDisabled} />
+                      <Field label="Senha de acesso da unidade de rateio" name="senhaUnidadeConsumidoraRateio" value={form.senhaUnidadeConsumidoraRateio} onChange={(value) => updateField("senhaUnidadeConsumidoraRateio", value)} type="password" placeholder="Senha da unidade adicional" disabled={fieldsDisabled} />
                     </div>
                   </motion.div>
                 )}
@@ -594,16 +614,60 @@ export default function ClientIntake() {
               </div>
             )}
 
-            <div className="flex flex-col-reverse gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <button type="button" onClick={() => void saveDraft()} disabled={readOnly || saving || submitting || submissionStatus === "submitted"} className="inline-flex h-12 items-center justify-center gap-2 rounded-xl border border-white/[0.1] bg-card px-5 text-sm font-bold text-foreground transition hover:border-primary/30 hover:bg-primary/[0.07] disabled:cursor-not-allowed disabled:opacity-50">
-                {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
-                Salvar rascunho
-              </button>
-              <button type="submit" disabled={readOnly || saving || submitting || submissionStatus === "submitted"} className="inline-flex h-12 items-center justify-center gap-2 rounded-xl bg-primary px-6 py-3 text-sm font-bold text-primary-foreground shadow-lg shadow-primary/20 transition hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50">
-                {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowRight className="h-4 w-4" />}
-                {submissionStatus === "submitted" ? "Dados enviados" : "Enviar informações"}
-              </button>
-            </div>
+            {submissionStatus === "submitted" ? (
+              <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
+                {editingSubmitted ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setForm(savedForm);
+                        setErrors({});
+                        setSubmitError(null);
+                        setEditingSubmitted(false);
+                      }}
+                      disabled={saving}
+                      className="inline-flex h-12 items-center justify-center rounded-xl border border-white/[0.1] bg-card px-5 text-sm font-bold text-foreground transition hover:border-white/20 disabled:opacity-50"
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void saveDraft()}
+                      disabled={readOnly || saving || submitting}
+                      className="inline-flex h-12 items-center justify-center gap-2 rounded-xl bg-primary px-6 text-sm font-bold text-primary-foreground shadow-lg shadow-primary/20 transition hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+                      Salvar correções
+                    </button>
+                  </>
+                ) : (
+                  !readOnly && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingSubmitted(true);
+                        setSubmitError(null);
+                      }}
+                      className="inline-flex h-12 items-center justify-center gap-2 rounded-xl border border-primary/30 bg-primary/10 px-5 text-sm font-bold text-primary transition hover:bg-primary/15"
+                    >
+                      <UserRound className="h-4 w-4" /> Corrigir informações enviadas
+                    </button>
+                  )
+                )}
+              </div>
+            ) : (
+              <div className="flex flex-col-reverse gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <button type="button" onClick={() => void saveDraft()} disabled={readOnly || saving || submitting} className="inline-flex h-12 items-center justify-center gap-2 rounded-xl border border-white/[0.1] bg-card px-5 text-sm font-bold text-foreground transition hover:border-primary/30 hover:bg-primary/[0.07] disabled:cursor-not-allowed disabled:opacity-50">
+                  {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+                  Salvar rascunho
+                </button>
+                <button type="submit" disabled={readOnly || saving || submitting} className="inline-flex h-12 items-center justify-center gap-2 rounded-xl bg-primary px-6 py-3 text-sm font-bold text-primary-foreground shadow-lg shadow-primary/20 transition hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50">
+                  {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowRight className="h-4 w-4" />}
+                  Enviar informações
+                </button>
+              </div>
+            )}
           </form>
 
           <aside className="space-y-4 lg:sticky lg:top-28">

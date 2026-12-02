@@ -208,12 +208,15 @@ export function ProjetoQuickEdit({
           <div className="space-y-4">
             <div>
               <p className="text-[11px] uppercase tracking-wide text-muted-foreground mb-2">
-                Cliente
+                Cliente e projeto
               </p>
               <div className="space-y-3">
                 <div>
-                  <Label className="text-xs text-muted-foreground">Nome</Label>
-                  <Input value={form.clientName} onChange={set("clientName")} className="h-9 mt-1" />
+                  <Label className="text-xs text-muted-foreground">Nome do cliente / projeto</Label>
+                  <Input value={form.clientName} onChange={set("clientName")} className="h-9 mt-1" data-testid="input-project-client-name" />
+                  <p className="mt-1 text-[11px] leading-relaxed text-muted-foreground">
+                    Esse nome aparece no ERP e é usado para identificar o cliente nos documentos. Para assinatura, informe nome e sobrenome.
+                  </p>
                 </div>
                 <div className="grid grid-cols-2 gap-3">
                   <div>

@@ -5,6 +5,7 @@ import {
   projectsTable, documentsTable, notificationsTable, paymentsTable,
   DEFAULT_SECTION_VISIBILITY, type SectionVisibility,
   clientIntakeSubmissionsTable,
+  clientsTable,
   isHomologacaoSignatureDocumentName,
 } from "@workspace/db/schema";
 import { eq, and } from "drizzle-orm";
@@ -328,6 +329,9 @@ function intakeValidationErrors(data: Record<string, string>) {
   for (const [field, label] of requiredIntakeFields) {
     if (!data[field]?.trim()) errors[field] = `${label} é obrigatório.`;
   }
+  if (data.nomeCompleto?.trim() && data.nomeCompleto.trim().split(/\s+/).length < 2) {
+    errors.nomeCompleto = "Informe nome e sobrenome para a assinatura.";
+  }
   if (data.tipoDocumento === "cnpj" && !data.cnpj?.trim()) errors.cnpj = "Informe o CNPJ do titular.";
   if (data.tipoDocumento !== "cnpj" && !data.cpf?.trim()) errors.cpf = "Informe o CPF do titular.";
   if (data.email && !/^\S+@\S+\.\S+$/.test(data.email)) errors.email = "Informe um e-mail válido.";
@@ -374,25 +378,53 @@ router.get("/client-intake", requireAuth, async (req, res) => {
 
 async function saveClientIntake(projectId: number, data: Record<string, string>, submit: boolean) {
   const now = new Date();
+  const [existing] = await db
+    .select({
+      status: clientIntakeSubmissionsTable.status,
+      submittedAt: clientIntakeSubmissionsTable.submittedAt,
+    })
+    .from(clientIntakeSubmissionsTable)
+    .where(eq(clientIntakeSubmissionsTable.projectId, projectId))
+    .limit(1);
+  const remainsSubmitted = !submit && existing?.status === "submitted";
+  const status = submit || remainsSubmitted ? "submitted" : "draft";
+  const submittedAt = submit ? now : remainsSubmitted ? existing.submittedAt : null;
   const [saved] = await db
     .insert(clientIntakeSubmissionsTable)
     .values({
       projectId,
-      status: submit ? "submitted" : "draft",
+      status,
       data,
-      submittedAt: submit ? now : null,
+      submittedAt,
       updatedAt: now,
     })
     .onConflictDoUpdate({
       target: clientIntakeSubmissionsTable.projectId,
       set: {
-        status: submit ? "submitted" : "draft",
+        status,
         data,
-        submittedAt: submit ? now : null,
+        submittedAt,
         updatedAt: now,
       },
     })
     .returning();
+
+  const fullName = data.nomeCompleto?.trim();
+  if (fullName && fullName.split(/\s+/).length >= 2) {
+    const [project] = await db
+      .select({ clientId: projectsTable.clientId })
+      .from(projectsTable)
+      .where(eq(projectsTable.id, projectId))
+      .limit(1);
+    await db.update(projectsTable)
+      .set({ clientName: fullName })
+      .where(eq(projectsTable.id, projectId));
+    if (project?.clientId != null) {
+      await db.update(clientsTable)
+        .set({ name: fullName, updatedAt: now })
+        .where(eq(clientsTable.id, project.clientId));
+    }
+  }
   return saved;
 }
 
@@ -403,7 +435,20 @@ router.patch("/client-intake", requireAuth, requireWritableSession, async (req, 
       res.status(400).json({ message: "Dados inválidos", errors: parsed.error.issues });
       return;
     }
-    const saved = await saveClientIntake(req.sessionProjectId!, parsed.data as Record<string, string>, false);
+    const projectId = req.sessionProjectId!;
+    const [existing] = await db.select({ status: clientIntakeSubmissionsTable.status })
+      .from(clientIntakeSubmissionsTable)
+      .where(eq(clientIntakeSubmissionsTable.projectId, projectId))
+      .limit(1);
+    const data = parsed.data as Record<string, string>;
+    if (existing?.status === "submitted") {
+      const errors = intakeValidationErrors(data);
+      if (Object.keys(errors).length) {
+        res.status(400).json({ message: "Revise os campos antes de salvar as correções.", errors });
+        return;
+      }
+    }
+    const saved = await saveClientIntake(projectId, data, false);
     res.json(saved);
   } catch (err) {
     req.log.error({ err }, "Failed to save client intake draft");
