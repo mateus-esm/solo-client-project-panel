@@ -1,4 +1,4 @@
-import { and, asc, eq, isNull, sql, type SQL } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, sql, type SQL } from "drizzle-orm";
 import { db } from "@workspace/db";
 import {
   concessionariaDocumentPagesTable,
@@ -12,9 +12,45 @@ import {
   MAX_CONCESSIONARIA_EXTRACTED_CHARACTERS,
 } from "./concessionaria-pdf";
 import { recognizeConcessionariaImage, recognizeConcessionariaPdfPage } from "./concessionaria-ocr";
+import { logger } from "./logger";
 
 const objectStorage = new ObjectStorageService();
 const MAX_SEARCH_RESULTS = 30;
+const MAX_OCR_PAGES = 100;
+const queuedDocuments = new Set<number>();
+let indexQueue = Promise.resolve();
+
+// Keep slow OCR outside the upload request and limit processing to one document at a time.
+export async function queueConcessionariaDocumentIndex(documentId: number): Promise<NormIndexStatus> {
+  if (queuedDocuments.has(documentId)) return "indexing";
+  queuedDocuments.add(documentId);
+  try {
+    await db.update(concessionariaDocumentsTable).set({
+      indexStatus: "pending",
+      indexError: null,
+    }).where(eq(concessionariaDocumentsTable.id, documentId));
+  } catch (error) {
+    queuedDocuments.delete(documentId);
+    throw error;
+  }
+  indexQueue = indexQueue.then(async () => {
+    try {
+      await indexConcessionariaDocument(documentId);
+    } catch (err) {
+      logger.error({ err, documentId }, "Failed to index queued reference");
+    } finally {
+      queuedDocuments.delete(documentId);
+    }
+  });
+  return "indexing";
+}
+
+export async function resumeConcessionariaIndexing() {
+  const documents = await db.select({ id: concessionariaDocumentsTable.id })
+    .from(concessionariaDocumentsTable)
+    .where(inArray(concessionariaDocumentsTable.indexStatus, ["pending", "indexing"]));
+  for (const document of documents) await queueConcessionariaDocumentIndex(document.id);
+}
 
 export type NormSearchMatch = {
   documentId: number;
@@ -73,8 +109,13 @@ export async function indexConcessionariaDocument(documentId: number): Promise<N
     const pages = document.contentType === "application/pdf"
       ? await extractConcessionariaPdfPages(bytes)
       : [{ pageNumber: 1, content: "" }];
+    if (pages.filter((page) => !page.content.trim()).length > MAX_OCR_PAGES) {
+      throw new Error(`OCR: limite de ${MAX_OCR_PAGES} páginas digitalizadas por arquivo. Divida o documento em partes.`);
+    }
+    const deadline = Date.now() + 12 * 60_000;
     for (const page of pages) {
       if (page.content.trim()) continue;
+      if (Date.now() > deadline) throw new Error("OCR: tempo total excedido. Divida o documento em arquivos menores.");
       page.content = document.contentType === "application/pdf"
         ? await recognizeConcessionariaPdfPage(bytes, page.pageNumber)
         : await recognizeConcessionariaImage(bytes);

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Building2, ExternalLink, FileText, Pencil, Plus, Save, Search, Trash2, X } from "lucide-react";
 import { InternalLayout } from "@/components/internal-layout";
@@ -65,6 +65,20 @@ function ConcessionariaEditor({
   const [savingError, setSavingError] = useState("");
   const queryClient = useQueryClient();
   const { toast } = useToast();
+  const { data: documentStatuses } = useQuery<Concessionaria[]>({
+    queryKey: ["concessionaria-editor-status", savedId],
+    queryFn: () => api.get<Concessionaria[]>("/internal/concessionarias"),
+    enabled: !!savedId && documents.some((document) => ["pending", "indexing"].includes(document.indexStatus ?? "")),
+    refetchInterval: 5000,
+  });
+  useEffect(() => {
+    const current = documentStatuses?.find((row) => row.id === savedId);
+    if (!current) return;
+    setDocuments((documents) => documents.map((document) => {
+      const status = current.documents.find((item) => item.id === document.id);
+      return status ? { ...document, indexStatus: status.indexStatus, indexError: status.indexError } : document;
+    }));
+  }, [documentStatuses, savedId]);
   const pastedLines = pastedLinksText.split(/\r?\n/).map((line, index) => ({ line: line.trim(), index }))
     .filter(({ line }) => line.length > 0);
   const parsedPastedLinks = pastedLines.flatMap(({ line }) => {
@@ -357,8 +371,8 @@ function ConcessionariaEditor({
                 {document.indexStatus === "indexed" ? " · Indexado" : ""}
                 {document.indexStatus === "pending" ? " · Aguardando indexação" : ""}
                 {document.indexStatus === "indexing" ? " · Processando" : ""}
-                {document.indexStatus === "no_text" ? " · PDF sem texto selecionável" : ""}
-                {document.indexStatus === "not_supported" ? " · Imagem não pesquisável" : ""}
+                {document.indexStatus === "no_text" ? " · Texto não reconhecido" : ""}
+                {document.indexStatus === "not_supported" ? " · Reprocessar com OCR" : ""}
                 {document.indexStatus === "failed" ? " · Falha na indexação" : ""}
               </p>
               {document.indexError && <p className="ml-6 text-[11px] text-amber-300">{document.indexError}</p>}
@@ -381,7 +395,7 @@ function ConcessionariaEditor({
                   data-testid={`input-replace-concessionaria-document-${document.id}`}
                 />
               </label>
-              {(document.indexStatus === "pending" || document.indexStatus === "failed" || document.indexStatus === "indexing") && (
+              {document.indexStatus !== "indexed" && (
                 <Button variant="outline" size="sm" disabled={reindexDocument.isPending} onClick={() => reindexDocument.mutate(document.id)} data-testid={`button-index-concessionaria-document-${document.id}`}>
                   {document.indexStatus === "pending" ? "Indexar" : "Tentar novamente"}
                 </Button>

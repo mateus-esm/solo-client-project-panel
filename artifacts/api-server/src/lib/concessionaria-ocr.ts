@@ -3,20 +3,29 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { createRequire } from "node:module";
 import Tesseract from "tesseract.js";
 
 const execFileAsync = promisify(execFile);
-const OCR_CACHE_DIR = join(tmpdir(), "solo-concessionaria-ocr-cache");
+const require = createRequire(import.meta.url);
 const PDF_RENDER_DPI = 160;
 
 let workerPromise: Promise<Awaited<ReturnType<typeof Tesseract.createWorker>>> | null = null;
 let recognitionQueue = Promise.resolve();
+let idleTimer: ReturnType<typeof setTimeout> | undefined;
 
-function getOcrWorker() {
+async function getOcrWorker() {
   if (!workerPromise) {
-    workerPromise = Tesseract.createWorker("por+eng", undefined, {
-      cachePath: OCR_CACHE_DIR,
-    }).catch((error: unknown) => {
+    workerPromise = (async () => {
+      const languages = await Promise.all(["por", "eng"].map(async (code) => ({
+        code,
+        data: await readFile(join(
+          require(`@tesseract.js-data/${code}`).langPath,
+          `${code}.traineddata.gz`,
+        )),
+      })));
+      return Tesseract.createWorker(languages, undefined, { cacheMethod: "none" });
+    })().catch((error: unknown) => {
       workerPromise = null;
       throw error;
     });
@@ -26,9 +35,29 @@ function getOcrWorker() {
 
 function recognizeImage(image: Buffer | Uint8Array): Promise<string> {
   const result = recognitionQueue.then(async () => {
+    clearTimeout(idleTimer);
     const worker = await getOcrWorker();
-    const recognized = await worker.recognize(image);
-    return recognized.data.text.replace(/\s+/g, " ").trim();
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const recognized = await Promise.race([
+        worker.recognize(Buffer.from(image)),
+        new Promise<never>((_, reject) => {
+          timeout = setTimeout(() => reject(new Error("OCR: tempo de leitura excedido. Envie páginas menores e mais nítidas.")), 90_000);
+        }),
+      ]);
+      return recognized.data.text.replace(/\s+/g, " ").trim();
+    } catch (error) {
+      workerPromise = null;
+      await worker.terminate();
+      throw error;
+    } finally {
+      clearTimeout(timeout);
+      idleTimer = setTimeout(() => {
+        workerPromise = null;
+        void worker.terminate();
+      }, 30_000);
+      idleTimer.unref();
+    }
   });
   recognitionQueue = result.then(() => undefined, () => undefined);
   return result;

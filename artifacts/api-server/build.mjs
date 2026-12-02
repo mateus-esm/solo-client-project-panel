@@ -67,6 +67,7 @@ async function buildAll() {
       "@google/*",
       "pdfjs-dist",
       "tesseract.js",
+      "@tesseract.js-data/*",
       "googleapis",
       "firebase-admin",
       "@parcel/watcher",

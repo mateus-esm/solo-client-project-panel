@@ -3,6 +3,7 @@ import { logger } from "./lib/logger";
 import { startRdoReminderJob } from "./lib/execution";
 import { startHomologacaoDetailsReminderJob } from "./lib/homologacao-reminders";
 import { startEnelGmailMonitor } from "./lib/homologacao-email-monitor";
+import { resumeConcessionariaIndexing } from "./lib/concessionaria-norms";
 
 const rawPort = process.env["PORT"];
 
@@ -28,4 +29,5 @@ app.listen(port, (err) => {
   startRdoReminderJob();
   startHomologacaoDetailsReminderJob();
   void startEnelGmailMonitor();
+  void resumeConcessionariaIndexing().catch((err) => logger.error({ err }, "Failed to resume reference indexing"));
 });

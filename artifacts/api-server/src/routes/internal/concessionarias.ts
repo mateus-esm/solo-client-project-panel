@@ -12,7 +12,7 @@ import { z } from "zod/v4";
 import { ObjectStorageService } from "../../lib/objectStorage";
 import { ownsConcessionariaDocument } from "../../lib/concessionarias";
 import { syncConcessionariaTrackingLinks } from "../../lib/concessionaria-sync";
-import { indexConcessionariaDocument, searchConcessionariaNorms, type NormSearchScope } from "../../lib/concessionaria-norms";
+import { queueConcessionariaDocumentIndex as indexConcessionariaDocument, searchConcessionariaNorms, type NormSearchScope } from "../../lib/concessionaria-norms";
 import { answerConcessionariaNormQuestion } from "../../lib/concessionaria-norm-answer";
 import { validateNormSearchQuery } from "../../lib/concessionaria-pdf";
 

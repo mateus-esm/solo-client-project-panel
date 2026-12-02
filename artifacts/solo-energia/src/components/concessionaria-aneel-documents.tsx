@@ -9,6 +9,7 @@ export function ConcessionariaAneelDocuments() {
   const { data = [], isLoading, isError } = useQuery<UploadedConcessionariaDocument[]>({
     queryKey: ["internal-aneel-documents"],
     queryFn: () => api.get<UploadedConcessionariaDocument[]>("/internal/concessionarias/aneel/documents"),
+    refetchInterval: (query) => query.state.data?.some((document) => ["pending", "indexing"].includes(document.indexStatus)) ? 5000 : false,
   });
 
   const remove = useMutation({
