@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFile } from "node:child_process";
@@ -8,6 +8,7 @@ import Tesseract from "tesseract.js";
 
 const execFileAsync = promisify(execFile);
 const require = createRequire(import.meta.url);
+const OCR_LANGUAGE_DATA_DIR = join(tmpdir(), "solo-concessionaria-tessdata");
 const PDF_RENDER_DPI = 160;
 
 let workerPromise: Promise<Awaited<ReturnType<typeof Tesseract.createWorker>>> | null = null;
@@ -17,14 +18,18 @@ let idleTimer: ReturnType<typeof setTimeout> | undefined;
 async function getOcrWorker() {
   if (!workerPromise) {
     workerPromise = (async () => {
-      const languages = await Promise.all(["por", "eng"].map(async (code) => ({
-        code,
-        data: await readFile(join(
-          require(`@tesseract.js-data/${code}`).langPath,
-          `${code}.traineddata.gz`,
-        )),
-      })));
-      return Tesseract.createWorker(languages, undefined, { cacheMethod: "none" });
+      await mkdir(OCR_LANGUAGE_DATA_DIR, { recursive: true });
+      await Promise.all(["por", "eng"].map(async (code) => {
+        const languagePackage = require(`@tesseract.js-data/${code}`) as { langPath: string };
+        await copyFile(
+          join(`${languagePackage.langPath}_best_int`, `${code}.traineddata.gz`),
+          join(OCR_LANGUAGE_DATA_DIR, `${code}.traineddata.gz`),
+        );
+      }));
+      return Tesseract.createWorker("por+eng", undefined, {
+        cacheMethod: "none",
+        langPath: OCR_LANGUAGE_DATA_DIR,
+      });
     })().catch((error: unknown) => {
       workerPromise = null;
       throw error;
@@ -38,6 +43,7 @@ function recognizeImage(image: Buffer | Uint8Array): Promise<string> {
     clearTimeout(idleTimer);
     const worker = await getOcrWorker();
     let timeout: ReturnType<typeof setTimeout> | undefined;
+    const activeWorkerPromise = workerPromise;
     try {
       const recognized = await Promise.race([
         worker.recognize(Buffer.from(image)),
@@ -53,7 +59,7 @@ function recognizeImage(image: Buffer | Uint8Array): Promise<string> {
     } finally {
       clearTimeout(timeout);
       idleTimer = setTimeout(() => {
-        workerPromise = null;
+        if (workerPromise === activeWorkerPromise) workerPromise = null;
         void worker.terminate();
       }, 30_000);
       idleTimer.unref();

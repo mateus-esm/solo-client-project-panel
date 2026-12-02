@@ -20,7 +20,14 @@ function imageOnlyPdf(jpeg: Buffer) {
       jpeg,
       Buffer.from("\nendstream"),
     ]),
-    Buffer.from("<< /Length 31 >>\nstream\nq 800 0 0 150 0 0 cm /Im0 Do Q\nendstream"),
+    (() => {
+      const stream = Buffer.from("q 800 0 0 150 0 0 cm /Im0 Do Q");
+      return Buffer.concat([
+        Buffer.from(`<< /Length ${stream.length} >>\nstream\n`),
+        stream,
+        Buffer.from("\nendstream"),
+      ]);
+    })(),
   ];
   const parts = [Buffer.from("%PDF-1.4\n")];
   const offsets = [0];
