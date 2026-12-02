@@ -16,7 +16,7 @@ import {
 describe("concessionaria PDF text extraction", () => {
   beforeEach(() => getDocumentMock.mockReset());
 
-  it("extracts text page by page and ignores pages with no selectable text", async () => {
+  it("extracts text page by page and preserves empty pages for OCR", async () => {
     const destroy = vi.fn().mockResolvedValue(undefined);
     const getPage = vi.fn()
       .mockResolvedValueOnce({ getTextContent: async () => ({ items: [{ str: "A tensão" }, { str: "máxima" }] }) })
@@ -26,6 +26,7 @@ describe("concessionaria PDF text extraction", () => {
 
     await expect(extractConcessionariaPdfPages(new Uint8Array([1, 2]))).resolves.toEqual([
       { pageNumber: 1, content: "A tensão máxima" },
+      { pageNumber: 2, content: "" },
       { pageNumber: 3, content: "é 13,8 kV" },
     ]);
     expect(getDocumentMock).toHaveBeenCalledWith(expect.objectContaining({ data: expect.any(Uint8Array) }));

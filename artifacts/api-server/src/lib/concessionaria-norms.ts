@@ -6,7 +6,12 @@ import {
   concessionariasTable,
 } from "@workspace/db/schema";
 import { ObjectStorageService } from "./objectStorage";
-import { extractConcessionariaPdfPages, buildNormExcerpt } from "./concessionaria-pdf";
+import {
+  extractConcessionariaPdfPages,
+  buildNormExcerpt,
+  MAX_CONCESSIONARIA_EXTRACTED_CHARACTERS,
+} from "./concessionaria-pdf";
+import { recognizeConcessionariaImage, recognizeConcessionariaPdfPage } from "./concessionaria-ocr";
 
 const objectStorage = new ObjectStorageService();
 const MAX_SEARCH_RESULTS = 30;
@@ -54,10 +59,10 @@ export async function indexConcessionariaDocument(documentId: number): Promise<N
   await db.delete(concessionariaDocumentPagesTable)
     .where(eq(concessionariaDocumentPagesTable.documentId, documentId));
 
-  if (document.contentType !== "application/pdf") {
+  if (!["application/pdf", "image/jpeg", "image/png"].includes(document.contentType)) {
     await db.update(concessionariaDocumentsTable).set({
       indexStatus: "not_supported",
-      indexError: "A busca textual está disponível somente para PDFs.",
+      indexError: "Formato não compatível com a busca. Envie PDF, JPG ou PNG.",
     }).where(eq(concessionariaDocumentsTable.id, documentId));
     return "not_supported";
   }
@@ -65,16 +70,31 @@ export async function indexConcessionariaDocument(documentId: number): Promise<N
   try {
     const file = await objectStorage.getObjectEntityFile(document.objectPath);
     const [bytes] = await file.download();
-    const pages = await extractConcessionariaPdfPages(bytes);
-    if (pages.length === 0) {
+    const pages = document.contentType === "application/pdf"
+      ? await extractConcessionariaPdfPages(bytes)
+      : [{ pageNumber: 1, content: "" }];
+    for (const page of pages) {
+      if (page.content.trim()) continue;
+      page.content = document.contentType === "application/pdf"
+        ? await recognizeConcessionariaPdfPage(bytes, page.pageNumber)
+        : await recognizeConcessionariaImage(bytes);
+      if (page.content.length > 0) {
+        const totalCharacters = pages.reduce((total, current) => total + current.content.length, 0);
+        if (totalCharacters > MAX_CONCESSIONARIA_EXTRACTED_CHARACTERS) {
+          throw new Error("O texto extraído excede o limite de processamento.");
+        }
+      }
+    }
+    const searchablePages = pages.filter((page) => page.content.trim());
+    if (searchablePages.length === 0) {
       await db.update(concessionariaDocumentsTable).set({
         indexStatus: "no_text",
-        indexError: "Nenhum texto selecionável foi encontrado. PDFs escaneados não são pesquisáveis.",
+        indexError: "Não foi possível reconhecer texto. Envie uma versão mais nítida ou pesquisável.",
       }).where(eq(concessionariaDocumentsTable.id, documentId));
       return "no_text";
     }
 
-    await db.insert(concessionariaDocumentPagesTable).values(pages.map((page) => ({
+    await db.insert(concessionariaDocumentPagesTable).values(searchablePages.map((page) => ({
       documentId,
       pageNumber: page.pageNumber,
       content: page.content,
@@ -90,7 +110,9 @@ export async function indexConcessionariaDocument(documentId: number): Promise<N
       ? error.message
       : error instanceof Error && error.message.startsWith("O texto extraído excede")
         ? error.message
-        : "Falha ao processar o PDF. Tente novamente ou envie outra cópia pesquisável.";
+        : error instanceof Error && error.message.startsWith("OCR:")
+          ? error.message
+          : "Falha no OCR. Tente novamente ou envie uma cópia mais nítida e pesquisável.";
     await db.update(concessionariaDocumentsTable).set({
       indexStatus: "failed",
       indexError: message,

@@ -34,7 +34,7 @@ export async function extractConcessionariaPdfPages(
       if (totalCharacters > MAX_CONCESSIONARIA_EXTRACTED_CHARACTERS) {
         throw new Error("O texto extraído excede o limite de processamento.");
       }
-      if (content) pages.push({ pageNumber, content });
+      pages.push({ pageNumber, content });
     }
     return pages;
   } finally {

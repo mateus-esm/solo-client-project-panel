@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { dbMock, downloadMock, extractMock } = vi.hoisted(() => ({
+const { dbMock, downloadMock, extractMock, recognizeImageMock, recognizePdfPageMock, documentRecord } = vi.hoisted(() => ({
   dbMock: {
     select: vi.fn(),
     update: vi.fn(),
@@ -9,6 +9,13 @@ const { dbMock, downloadMock, extractMock } = vi.hoisted(() => ({
   },
   downloadMock: vi.fn(),
   extractMock: vi.fn(),
+  recognizeImageMock: vi.fn(),
+  recognizePdfPageMock: vi.fn(),
+  documentRecord: {
+    id: 7,
+    objectPath: "/objects/normas/7",
+    contentType: "application/pdf",
+  },
 }));
 
 vi.mock("@workspace/db", () => ({ db: dbMock }));
@@ -21,6 +28,10 @@ vi.mock("../concessionaria-pdf", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../concessionaria-pdf")>();
   return { ...actual, extractConcessionariaPdfPages: extractMock };
 });
+vi.mock("../concessionaria-ocr", () => ({
+  recognizeConcessionariaImage: recognizeImageMock,
+  recognizeConcessionariaPdfPage: recognizePdfPageMock,
+}));
 
 import {
   concessionariaDocumentPagesTable,
@@ -40,11 +51,7 @@ describe("concessionaria document indexing and literal search", () => {
     const selection = {
       from: vi.fn().mockReturnThis(),
       where: vi.fn().mockReturnThis(),
-      limit: vi.fn().mockResolvedValue([{
-        id: 7,
-        objectPath: "/objects/normas/7",
-        contentType: "application/pdf",
-      }]),
+      limit: vi.fn().mockImplementation(() => Promise.resolve([{ ...documentRecord }])),
     };
     dbMock.select.mockReturnValue(selection);
     const deletion = { where: vi.fn().mockResolvedValue(undefined) };
@@ -52,6 +59,14 @@ describe("concessionaria document indexing and literal search", () => {
     dbMock.update.mockImplementation(() => updateBuilder());
     dbMock.insert.mockReturnValue({ values: vi.fn().mockResolvedValue(undefined) });
     downloadMock.mockResolvedValue([Buffer.from("pdf")]);
+    extractMock.mockResolvedValue([]);
+    recognizeImageMock.mockResolvedValue("");
+    recognizePdfPageMock.mockResolvedValue("");
+    Object.assign(documentRecord, {
+      id: 7,
+      objectPath: "/objects/normas/7",
+      contentType: "application/pdf",
+    });
   });
 
   it("stores extracted page text and marks the document indexed", async () => {
@@ -74,18 +89,58 @@ describe("concessionaria document indexing and literal search", () => {
     }));
   });
 
-  it("marks scanned PDFs as unsearchable and saves a recovery status for extraction errors", async () => {
-    extractMock.mockResolvedValueOnce([]);
+  it("OCRs only scanned pages in a mixed-text PDF", async () => {
+    extractMock.mockResolvedValueOnce([
+      { pageNumber: 1, content: "Texto nativo do PDF" },
+      { pageNumber: 2, content: "" },
+    ]);
+    recognizePdfPageMock.mockResolvedValueOnce("Texto reconhecido na página escaneada");
+
+    await expect(indexConcessionariaDocument(7)).resolves.toBe("indexed");
+    expect(recognizePdfPageMock).toHaveBeenCalledWith(expect.any(Buffer), 2);
+    expect(dbMock.insert.mock.results[0].value.values).toHaveBeenCalledWith([
+      { documentId: 7, pageNumber: 1, content: "Texto nativo do PDF" },
+      { documentId: 7, pageNumber: 2, content: "Texto reconhecido na página escaneada" },
+    ]);
+  });
+
+  it("OCRs uploaded images and recognizes scanned PDF text", async () => {
+    Object.assign(documentRecord, { contentType: "image/png" });
+    recognizeImageMock.mockResolvedValueOnce("Texto reconhecido da imagem");
+    await expect(indexConcessionariaDocument(7)).resolves.toBe("indexed");
+    expect(recognizeImageMock).toHaveBeenCalledWith(expect.any(Buffer));
+    expect(extractMock).not.toHaveBeenCalled();
+
+    vi.clearAllMocks();
+    dbMock.select.mockReturnValue({
+      from: vi.fn().mockReturnThis(),
+      where: vi.fn().mockReturnThis(),
+      limit: vi.fn().mockResolvedValue([{ ...documentRecord, contentType: "application/pdf" }]),
+    });
+    dbMock.delete.mockReturnValue({ where: vi.fn().mockResolvedValue(undefined) });
+    dbMock.update.mockImplementation(() => updateBuilder());
+    dbMock.insert.mockReturnValue({ values: vi.fn().mockResolvedValue(undefined) });
+    downloadMock.mockResolvedValue([Buffer.from("pdf")]);
+    extractMock.mockResolvedValueOnce([{ pageNumber: 1, content: "" }]);
+    recognizePdfPageMock.mockResolvedValueOnce("Texto reconhecido no PDF");
+
+    await expect(indexConcessionariaDocument(7)).resolves.toBe("indexed");
+    expect(recognizePdfPageMock).toHaveBeenCalledWith(expect.any(Buffer), 1);
+  });
+
+  it("marks files with no recognizable text and saves OCR errors", async () => {
+    extractMock.mockResolvedValueOnce([{ pageNumber: 1, content: "" }]);
     await expect(indexConcessionariaDocument(7)).resolves.toBe("no_text");
     expect(dbMock.update.mock.results.at(-1)?.value.set).toHaveBeenCalledWith(expect.objectContaining({
       indexStatus: "no_text",
     }));
 
-    extractMock.mockRejectedValueOnce(new Error("PDF inválido"));
+    extractMock.mockResolvedValueOnce([{ pageNumber: 1, content: "" }]);
+    recognizePdfPageMock.mockRejectedValueOnce(new Error("OCR engine unavailable"));
     await expect(indexConcessionariaDocument(7)).resolves.toBe("failed");
     expect(dbMock.update.mock.results.at(-1)?.value.set).toHaveBeenCalledWith(expect.objectContaining({
       indexStatus: "failed",
-      indexError: "Falha ao processar o PDF. Tente novamente ou envie outra cópia pesquisável.",
+      indexError: "Falha no OCR. Tente novamente ou envie uma cópia mais nítida e pesquisável.",
     }));
   });
 

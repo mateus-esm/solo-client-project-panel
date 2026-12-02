@@ -131,7 +131,7 @@ export function ConcessionariaNormSearch({
         <div>
           <h2 className="font-medium text-foreground">Pesquisar normas e manuais</h2>
           <p className="mt-1 text-xs text-muted-foreground">
-            A busca literal não usa IA. A explicação é opcional, usa IA e consome créditos.
+            OCR e busca literal rodam sem IA nem créditos de modelo. A explicação é opcional e consome créditos.
           </p>
         </div>
       </div>
@@ -176,7 +176,7 @@ export function ConcessionariaNormSearch({
         <div className="mt-4 space-y-4">
           {notIndexed > 0 && (
             <p className="rounded-lg border border-amber-500/20 bg-amber-500/5 px-3 py-2 text-xs text-amber-200" role="status" data-testid="status-norms-not-indexed">
-              {notIndexed} documento(s) ainda não estão pesquisáveis. PDF escaneado ou sem texto selecionável não é indexado; peça à equipe para enviar uma versão pesquisável. Imagens não entram na busca.
+              {notIndexed} documento(s) ainda não estão pesquisáveis. PDFs escaneados e imagens passam por OCR automático; se não houver texto reconhecível, envie uma versão mais nítida ou pesquisável.
             </p>
           )}
           <p className="text-xs text-muted-foreground" aria-live="polite">
