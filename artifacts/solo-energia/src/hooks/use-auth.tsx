@@ -3,10 +3,15 @@ import { getMe, logout } from "@workspace/api-client-react";
 
 export const AUTH_QUERY_KEY = ["auth", "me"] as const;
 
+export type PortalUser = Awaited<ReturnType<typeof getMe>> & {
+  isReadOnlyView?: boolean;
+  viewExpiresAt?: string;
+};
+
 export function useAuth() {
-  const { data: user, isLoading, error } = useQuery({
+  const { data: user, isLoading, error } = useQuery<PortalUser>({
     queryKey: AUTH_QUERY_KEY,
-    queryFn: () => getMe(),
+    queryFn: async () => await getMe() as PortalUser,
     retry: false,
     staleTime: 5 * 60 * 1000,
   });

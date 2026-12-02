@@ -218,3 +218,20 @@ export const adminSessionsTable = pgTable("admin_sessions", {
   expiresAt: timestamp("expires_at").notNull(),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
+
+export const clientViewSessionsTable = pgTable("client_view_sessions", {
+  id: serial("id").primaryKey(),
+  projectId: integer("project_id").notNull(),
+  adminSessionId: integer("admin_session_id").notNull(),
+  tokenHash: text("token_hash").notNull().unique(),
+  expiresAt: timestamp("expires_at").notNull(),
+  endedAt: timestamp("ended_at"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+export const insertClientViewSessionSchema = createInsertSchema(clientViewSessionsTable).omit({
+  id: true,
+  createdAt: true,
+});
+export type InsertClientViewSession = z.infer<typeof insertClientViewSessionSchema>;
+export type ClientViewSession = typeof clientViewSessionsTable.$inferSelect;

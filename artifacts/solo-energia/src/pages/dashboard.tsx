@@ -8,6 +8,7 @@ import { format, parseISO } from "date-fns";
 import { ptBR } from "date-fns/locale";
 import { useState, useEffect } from "react";
 import { staggerContainer, itemUp, momentumEase, redBullSpring } from "@/lib/animations";
+import { useAuth } from "@/hooks/use-auth";
 
 const STEPS = [
   { id: 1, title: "Onboarding", desc: "Boas-vindas e configuração" },
@@ -106,6 +107,8 @@ function CollapsibleSection({
 
 export default function Dashboard() {
   const { data: projects, isLoading } = useListProjects();
+  const { user } = useAuth();
+  const readOnly = user?.isReadOnlyView === true;
   const project = projects?.[0];
 
   const sectionViz: SectionVisibility = project?.sectionVisibility ?? {};
@@ -477,17 +480,21 @@ export default function Dashboard() {
                     </p>
                   </div>
                 </div>
-                <a
-                  href={project.schedulingLink!}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="shrink-0 flex items-center gap-2 px-6 py-3 rounded-xl text-white font-bold text-sm transition-all hover:opacity-90 active:scale-[0.98] w-full sm:w-auto justify-center"
-                  style={{ background: "var(--brand-gradient)" }}
-                >
-                  <Calendar className="w-4 h-4" />
-                  Agendar Agora
-                  <ExternalLink className="w-3.5 h-3.5 opacity-70" />
-                </a>
+                {readOnly ? (
+                  <span className="shrink-0 rounded-xl border border-border px-6 py-3 text-sm text-muted-foreground">Agendamento desativado nesta visualização</span>
+                ) : (
+                  <a
+                    href={project.schedulingLink!}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="shrink-0 flex items-center gap-2 px-6 py-3 rounded-xl text-white font-bold text-sm transition-all hover:opacity-90 active:scale-[0.98] w-full sm:w-auto justify-center"
+                    style={{ background: "var(--brand-gradient)" }}
+                  >
+                    <Calendar className="w-4 h-4" />
+                    Agendar Agora
+                    <ExternalLink className="w-3.5 h-3.5 opacity-70" />
+                  </a>
+                )}
               </div>
             </motion.div>
           )}

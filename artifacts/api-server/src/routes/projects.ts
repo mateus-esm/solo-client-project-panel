@@ -10,7 +10,8 @@ import {
 import { eq, and } from "drizzle-orm";
 import { z } from "zod/v4";
 import { getJestorProject, mapJestorStatusToStep, stepCompletionPercent } from "../lib/jestor";
-import { resolveSession } from "../lib/auth";
+import { resolvePortalSession } from "../lib/auth";
+import { portalSessionCanWrite } from "../lib/client-view-access";
 import { ObjectStorageService } from "../lib/objectStorage";
 import { comprovanteStore } from "../lib/comprovanteStore";
 import { ensureClientIntakeDocuments } from "../lib/client-intake";
@@ -39,23 +40,34 @@ declare global {
   namespace Express {
     interface Request {
       sessionProjectId?: number;
+      sessionReadOnly?: boolean;
     }
   }
 }
 
 async function requireAuth(req: Request, res: Response, next: NextFunction) {
   const token = req.cookies?.solo_session;
-  if (!token) {
+  const viewToken = req.cookies?.solo_view_session;
+  if (!token && !viewToken) {
     res.status(401).json({ message: "Não autenticado" });
     return;
   }
-  const session = await resolveSession(token);
+  const session = await resolvePortalSession(token, viewToken);
   if (!session) {
-    res.clearCookie("solo_session", { path: "/" });
+    res.clearCookie(viewToken ? "solo_view_session" : "solo_session", { path: "/" });
     res.status(401).json({ message: "Sessão expirada — faça login novamente" });
     return;
   }
   req.sessionProjectId = session.projectId;
+  req.sessionReadOnly = session.isReadOnlyView;
+  next();
+}
+
+function requireWritableSession(req: Request, res: Response, next: NextFunction) {
+  if (!portalSessionCanWrite(req.sessionReadOnly === true)) {
+    res.status(403).json({ message: "Esta visualização é somente leitura." });
+    return;
+  }
   next();
 }
 
@@ -322,13 +334,15 @@ function intakeValidationErrors(data: Record<string, string>) {
   return errors;
 }
 
-async function getClientIntake(projectId: number) {
+async function getClientIntake(projectId: number, allowDocumentCreation = true) {
   const [submission] = await db
     .select()
     .from(clientIntakeSubmissionsTable)
     .where(eq(clientIntakeSubmissionsTable.projectId, projectId))
     .limit(1);
-  const documents = await ensureClientIntakeDocuments(projectId);
+  const documents = allowDocumentCreation
+    ? await ensureClientIntakeDocuments(projectId)
+    : await db.select().from(documentsTable).where(eq(documentsTable.projectId, projectId));
   return { submission: submission ?? null, documents: documents.map(formatDocument) };
 }
 
@@ -351,7 +365,7 @@ router.get("/client-intake", requireAuth, async (req, res) => {
       res.status(404).json({ message: "Projeto não encontrado" });
       return;
     }
-    res.json({ project, ...(await getClientIntake(projectId)) });
+    res.json({ project, ...(await getClientIntake(projectId, !req.sessionReadOnly)) });
   } catch (err) {
     req.log.error({ err }, "Failed to load client intake");
     res.status(500).json({ message: "Não foi possível carregar a ficha" });
@@ -382,7 +396,7 @@ async function saveClientIntake(projectId: number, data: Record<string, string>,
   return saved;
 }
 
-router.patch("/client-intake", requireAuth, async (req, res) => {
+router.patch("/client-intake", requireAuth, requireWritableSession, async (req, res) => {
   try {
     const parsed = intakeDataSchema.safeParse(req.body?.data);
     if (!parsed.success) {
@@ -397,7 +411,7 @@ router.patch("/client-intake", requireAuth, async (req, res) => {
   }
 });
 
-router.post("/client-intake/submit", requireAuth, async (req, res) => {
+router.post("/client-intake/submit", requireAuth, requireWritableSession, async (req, res) => {
   try {
     const parsed = intakeDataSchema.safeParse(req.body?.data);
     if (!parsed.success) {
@@ -418,7 +432,7 @@ router.post("/client-intake/submit", requireAuth, async (req, res) => {
   }
 });
 
-router.post("/documents/:id/upload", requireAuth, uploadSingle, async (req, res) => {
+router.post("/documents/:id/upload", requireAuth, requireWritableSession, uploadSingle, async (req, res) => {
   const id = parseInt(String(req.params.id), 10);
   if (isNaN(id)) {
     res.status(400).json({ message: "ID inválido" });
@@ -485,7 +499,7 @@ router.post("/documents/:id/upload", requireAuth, uploadSingle, async (req, res)
   }
 });
 
-router.post("/documents/:id/signature-upload", requireAuth, uploadSingle, async (req, res) => {
+router.post("/documents/:id/signature-upload", requireAuth, requireWritableSession, uploadSingle, async (req, res) => {
   const id = Number.parseInt(String(req.params.id), 10);
   if (!Number.isInteger(id)) {
     res.status(400).json({ message: "ID inválido" });
@@ -569,7 +583,7 @@ router.get("/notifications", requireAuth, async (req, res) => {
   }
 });
 
-router.patch("/notifications/:id/read", requireAuth, async (req, res) => {
+router.patch("/notifications/:id/read", requireAuth, requireWritableSession, async (req, res) => {
   try {
     const id = parseInt(String(req.params.id), 10);
     const [notification] = await db
@@ -636,7 +650,7 @@ router.get("/payments", requireAuth, async (req, res) => {
   }
 });
 
-router.post("/payments/:id/comprovante", requireAuth, uploadSingle, async (req, res) => {
+router.post("/payments/:id/comprovante", requireAuth, requireWritableSession, uploadSingle, async (req, res) => {
   const id = parseInt(String(req.params.id), 10);
   if (isNaN(id)) { res.status(400).json({ message: "ID inválido" }); return; }
   if (!req.file) { res.status(400).json({ message: "Arquivo não enviado" }); return; }

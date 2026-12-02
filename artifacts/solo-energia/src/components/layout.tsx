@@ -1,6 +1,6 @@
 import { ReactNode } from "react";
 import { Link, useLocation } from "wouter";
-import { Bell, LayoutDashboard, FileText, Menu, X, LogOut, Wallet, ClipboardList } from "lucide-react";
+import { Bell, LayoutDashboard, FileText, Menu, X, LogOut, Wallet, ClipboardList, Eye, XCircle } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { useState } from "react";
 import logoLight from "@assets/001_1775433962945.png";
@@ -28,6 +28,20 @@ export function Layout({ children }: LayoutProps) {
   const project = projects?.[0] ?? null;
   const sectionViz: SectionVisibility = project?.sectionVisibility ?? {};
   const showChat = sectionViz.chat !== false;
+  const readOnlyView = user?.isReadOnlyView === true;
+
+  async function exitReadOnlyView() {
+    try {
+      const response = await fetch("/api/auth/view-as-client/exit", {
+        method: "POST",
+        credentials: "include",
+      });
+      if (!response.ok) throw new Error("Não foi possível encerrar a visualização.");
+      window.location.assign("/interno/pipeline");
+    } catch {
+      window.location.assign("/interno/pipeline");
+    }
+  }
 
   const navItems = [
     { href: "/", label: "Dashboard", icon: LayoutDashboard, show: true },
@@ -43,8 +57,21 @@ export function Layout({ children }: LayoutProps) {
 
   return (
     <div className="min-h-screen bg-background text-foreground flex flex-col font-sans">
+      {readOnlyView && (
+        <div className="sticky top-0 z-[60] flex min-h-11 items-center justify-center gap-2 bg-amber-400 px-4 py-2 text-center text-xs font-semibold text-black sm:text-sm">
+          <Eye className="h-4 w-4 shrink-0" />
+          <span>Visualizando como {user.clientName} — somente leitura</span>
+          <button
+            type="button"
+            onClick={() => void exitReadOnlyView()}
+            className="ml-2 inline-flex shrink-0 items-center gap-1 rounded-md bg-black/10 px-2.5 py-1 font-bold hover:bg-black/20"
+          >
+            <XCircle className="h-4 w-4" /> Sair
+          </button>
+        </div>
+      )}
       {/* Top Navbar */}
-      <header className="grain-overlay sticky top-0 z-50 w-full border-b border-border/40 bg-background/85 backdrop-blur-xl">
+      <header className={`grain-overlay sticky ${readOnlyView ? "top-11" : "top-0"} z-50 w-full border-b border-border/40 bg-background/85 backdrop-blur-xl`}>
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 relative z-10">
           <div className="flex justify-between items-center h-20">
             <div className="flex-shrink-0">
@@ -101,14 +128,14 @@ export function Layout({ children }: LayoutProps) {
                       <p className="text-xs font-medium text-foreground leading-tight">{user.clientName}</p>
                       <p className="text-[10px] text-muted-foreground leading-tight">{user.clientEmail}</p>
                     </div>
-                    <button
+                    {!readOnlyView && <button
                       onClick={() => logoutMutation.mutate()}
                       disabled={logoutMutation.isPending}
                       title="Sair"
                       className="ml-1 p-2 rounded-lg text-muted-foreground hover:text-primary hover:bg-primary/10 transition-colors"
                     >
                       <LogOut className="w-4 h-4" />
-                    </button>
+                    </button>}
                   </div>
                 )}
               </div>
@@ -168,13 +195,13 @@ export function Layout({ children }: LayoutProps) {
                       <p className="text-[10px] text-muted-foreground">{user.clientEmail}</p>
                     </div>
                   </div>
-                  <button
+                  {!readOnlyView && <button
                     onClick={() => { setMobileMenuOpen(false); logoutMutation.mutate(); }}
                     className="w-full flex items-center gap-3 p-4 rounded-xl text-muted-foreground hover:bg-secondary transition-colors"
                   >
                     <LogOut className="w-5 h-5" />
                     <span className="font-medium">Sair</span>
-                  </button>
+                  </button>}
                 </>
               )}
             </div>
@@ -194,7 +221,7 @@ export function Layout({ children }: LayoutProps) {
       </main>
 
       {/* Floating AI Chat Widget — respects sectionVisibility.chat */}
-      {showChat && <ChatWidget />}
+      {showChat && !readOnlyView && <ChatWidget />}
     </div>
   );
 }

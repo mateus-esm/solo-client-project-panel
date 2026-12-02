@@ -1,7 +1,7 @@
 import { useState, useEffect } from "react";
 import { Link, useRoute } from "wouter";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Save, Sun, FolderOpen } from "lucide-react";
+import { ArrowLeft, Save, Sun, FolderOpen, Eye } from "lucide-react";
 import { InternalLayout } from "@/components/internal-layout";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -61,6 +61,27 @@ export default function ClienteDetalhePage() {
     onError: (err: Error) =>
       toast({ title: "Erro ao salvar", description: err.message, variant: "destructive" }),
   });
+
+  const viewAsClient = useMutation({
+    mutationFn: ({ projectId }: { projectId: number; preview: Window }) =>
+      api.post<{ ok: boolean }>(`/admin/projects/${projectId}/view-as-client`, {}),
+    onSuccess: (_result, { preview }) => {
+      if (!preview.closed) preview.location.replace("/");
+    },
+    onError: (err: Error, { preview }) => {
+      if (!preview.closed) preview.close();
+      toast({ title: "Não foi possível abrir o portal", description: err.message, variant: "destructive" });
+    },
+  });
+
+  function openClientPortal(projectId: number) {
+    const preview = window.open("about:blank", "_blank");
+    if (!preview) {
+      toast({ title: "Nova aba bloqueada", description: "Permita a abertura de uma nova aba para visualizar o portal.", variant: "destructive" });
+      return;
+    }
+    viewAsClient.mutate({ projectId, preview });
+  }
 
   if (isLoading || !data) {
     return (
@@ -126,8 +147,8 @@ export default function ClienteDetalhePage() {
           ) : (
             <div className="space-y-2">
               {projects.map((p) => (
-                <Link key={p.id} href={`/interno/projetos/${p.id}`}>
-                  <div className="flex items-center justify-between gap-3 bg-background/50 rounded-xl px-4 py-3 cursor-pointer hover:bg-white/5">
+                <div key={p.id} className="flex items-center justify-between gap-3 bg-background/50 rounded-xl px-4 py-3 hover:bg-white/5">
+                  <Link href={`/interno/projetos/${p.id}`} className="min-w-0 flex-1">
                     <div className="min-w-0">
                       <p className="text-sm text-foreground truncate">{p.clientName}</p>
                       <p className="text-xs text-muted-foreground">
@@ -137,8 +158,17 @@ export default function ClienteDetalhePage() {
                     <Badge variant="secondary" className="text-[10px] shrink-0">
                       {STAGE_LABELS[p.stage as StageId] ?? p.stage}
                     </Badge>
-                  </div>
-                </Link>
+                  </Link>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={viewAsClient.isPending}
+                    onClick={() => openClientPortal(p.id)}
+                  >
+                    <Eye className="mr-1.5 h-3.5 w-3.5" />
+                    Ver como cliente
+                  </Button>
+                </div>
               ))}
             </div>
           )}

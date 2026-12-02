@@ -2,14 +2,18 @@ import { randomBytes, createHash } from "crypto";
 import { db } from "@workspace/db";
 import {
   sessionsTable,
+  clientViewSessionsTable,
+  adminSessionsTable,
   otpCodesTable,
   projectsTable,
   projectAccessEmailsTable,
 } from "@workspace/db/schema";
-import { eq, and, gt } from "drizzle-orm";
+import { eq, and, gt, isNull } from "drizzle-orm";
 import { logger } from "./logger";
+import { clientViewSessionIsActive, portalAuthenticationMode } from "./client-view-access";
 
 const SESSION_DURATION_DAYS = 30;
+export const CLIENT_VIEW_SESSION_DURATION_MS = 15 * 60 * 1000;
 const OTP_EXPIRY_MINUTES = 10;
 
 // ─── In-memory rate limits (reset on restart; acceptable for this low-traffic portal) ─────────────────
@@ -221,6 +225,74 @@ export async function resolveSession(
     clientName: project.clientName,
     clientEmail: project.clientEmail,
   };
+}
+
+type PortalSession = {
+  projectId: number;
+  clientName: string;
+  clientEmail: string;
+  isReadOnlyView: boolean;
+  expiresAt?: Date;
+};
+
+export async function createClientViewSession(
+  projectId: number,
+  adminSessionId: number,
+): Promise<string> {
+  const token = generateSessionToken();
+  await db.insert(clientViewSessionsTable).values({
+    projectId,
+    adminSessionId,
+    tokenHash: hashToken(token),
+    expiresAt: new Date(Date.now() + CLIENT_VIEW_SESSION_DURATION_MS),
+  });
+  return token;
+}
+
+export async function resolveClientViewSession(token: string): Promise<PortalSession | null> {
+  const now = new Date();
+  const [session] = await db
+    .select({
+      projectId: clientViewSessionsTable.projectId,
+      expiresAt: clientViewSessionsTable.expiresAt,
+      endedAt: clientViewSessionsTable.endedAt,
+      clientName: projectsTable.clientName,
+      clientEmail: projectsTable.clientEmail,
+      adminExpiresAt: adminSessionsTable.expiresAt,
+    })
+    .from(clientViewSessionsTable)
+    .innerJoin(adminSessionsTable, eq(clientViewSessionsTable.adminSessionId, adminSessionsTable.id))
+    .innerJoin(projectsTable, eq(clientViewSessionsTable.projectId, projectsTable.id))
+    .where(and(
+      eq(clientViewSessionsTable.tokenHash, hashToken(token)),
+    ))
+    .limit(1);
+
+  if (!session || !clientViewSessionIsActive(session.expiresAt, session.adminExpiresAt, session.endedAt, now)) {
+    return null;
+  }
+  return { ...session, isReadOnlyView: true };
+}
+
+export async function resolvePortalSession(
+  customerToken?: string,
+  viewToken?: string,
+): Promise<PortalSession | null> {
+  // An invalid or expired preview cookie must never fall back to a customer session.
+  const mode = portalAuthenticationMode(customerToken, viewToken);
+  if (mode === "admin_view") return resolveClientViewSession(viewToken!);
+  if (mode !== "client") return null;
+  const session = await resolveSession(customerToken!);
+  return session ? { ...session, isReadOnlyView: false } : null;
+}
+
+export async function endClientViewSession(token: string): Promise<void> {
+  await db.update(clientViewSessionsTable)
+    .set({ endedAt: new Date() })
+    .where(and(
+      eq(clientViewSessionsTable.tokenHash, hashToken(token)),
+      isNull(clientViewSessionsTable.endedAt),
+    ));
 }
 
 export async function deleteSession(token: string): Promise<void> {

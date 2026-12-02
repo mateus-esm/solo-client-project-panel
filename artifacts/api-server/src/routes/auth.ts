@@ -1,5 +1,5 @@
 import { Router, type IRouter } from "express";
-import { createOtp, verifyOtp, createSession, resolveSession, deleteSession } from "../lib/auth";
+import { createOtp, verifyOtp, createSession, resolvePortalSession, resolveSession, deleteSession, endClientViewSession } from "../lib/auth";
 import { logger } from "../lib/logger";
 import { db } from "@workspace/db";
 import { projectsTable } from "@workspace/db/schema";
@@ -8,7 +8,9 @@ import { asc } from "drizzle-orm";
 const router: IRouter = Router();
 
 const COOKIE_NAME = "solo_session";
+const VIEW_COOKIE_NAME = "solo_view_session";
 const COOKIE_MAX_AGE = 30 * 24 * 60 * 60 * 1000;
+const VIEW_COOKIE_MAX_AGE = 15 * 60 * 1000;
 
 function getCookieOptions() {
   return {
@@ -142,16 +144,18 @@ router.post("/auth/verify-otp", async (req, res) => {
 
 router.get("/auth/me", async (req, res) => {
   const token = req.cookies?.[COOKIE_NAME];
+  const viewToken = req.cookies?.[VIEW_COOKIE_NAME];
 
-  if (!token) {
+  if (!token && !viewToken) {
     res.status(401).json({ message: "Não autenticado" });
     return;
   }
 
   try {
-    const session = await resolveSession(token);
+    const session = await resolvePortalSession(token, viewToken);
     if (!session) {
-      res.clearCookie(COOKIE_NAME, { path: "/" });
+      if (viewToken) res.clearCookie(VIEW_COOKIE_NAME, { path: "/" });
+      else res.clearCookie(COOKIE_NAME, { path: "/" });
       res.status(401).json({ message: "Sessão expirada" });
       return;
     }
@@ -159,11 +163,28 @@ router.get("/auth/me", async (req, res) => {
       projectId: session.projectId,
       clientName: session.clientName,
       clientEmail: session.clientEmail,
+      isReadOnlyView: session.isReadOnlyView,
+      ...(session.expiresAt ? { viewExpiresAt: session.expiresAt.toISOString() } : {}),
     });
   } catch (err) {
     logger.error({ err }, "Failed to resolve session");
     res.status(500).json({ message: "Erro interno" });
   }
+});
+
+router.post("/auth/view-as-client/exit", async (req, res) => {
+  const token = req.cookies?.[VIEW_COOKIE_NAME];
+  if (token) {
+    try {
+      await endClientViewSession(token);
+    } catch (err) {
+      logger.error({ err }, "Failed to end client view session");
+      res.status(500).json({ message: "Não foi possível encerrar a visualização" });
+      return;
+    }
+  }
+  res.clearCookie(VIEW_COOKIE_NAME, { path: "/" });
+  res.json({ ok: true });
 });
 
 // ── Dev-only bypass (blocked in production) ───────────────────────────────
@@ -196,6 +217,20 @@ router.post("/auth/dev-login", async (req, res) => {
 });
 
 router.post("/auth/logout", async (req, res) => {
+  const viewToken = req.cookies?.[VIEW_COOKIE_NAME];
+  if (viewToken) {
+    try {
+      await endClientViewSession(viewToken);
+    } catch (err) {
+      logger.error({ err }, "Failed to end client view session on logout");
+      res.status(500).json({ message: "Não foi possível encerrar a visualização" });
+      return;
+    }
+    res.clearCookie(VIEW_COOKIE_NAME, { path: "/" });
+    res.json({ message: "Visualização encerrada" });
+    return;
+  }
+
   const token = req.cookies?.[COOKIE_NAME];
 
   if (token) {

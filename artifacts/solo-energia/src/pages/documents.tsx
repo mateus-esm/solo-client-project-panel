@@ -24,6 +24,7 @@ import { format, parseISO } from "date-fns";
 import { ptBR } from "date-fns/locale";
 import { staggerContainer, itemUp, redBullSpring } from "@/lib/animations";
 import { EmbeddedClicksignSignature } from "@/components/embedded-clicksign-signature";
+import { useAuth } from "@/hooks/use-auth";
 
 const ALLOWED_TYPES = ["application/pdf", "image/jpeg", "image/png", "image/jpg"];
 const ALLOWED_EXT = ".pdf,.jpg,.jpeg,.png";
@@ -77,9 +78,10 @@ function getDisplayCategory(doc: Document): string {
 interface DocCardProps {
   doc: ClientDocument;
   onUploaded: () => void;
+  readOnly: boolean;
 }
 
-function DocCard({ doc, onUploaded }: DocCardProps) {
+function DocCard({ doc, onUploaded, readOnly }: DocCardProps) {
   const isPending = doc.type === "pending_upload";
   const isUploaded = doc.type === "available_download";
   const isEntrada = doc.category === "entrada";
@@ -235,7 +237,7 @@ function DocCard({ doc, onUploaded }: DocCardProps) {
                 />
                 <button
                   type="button"
-                  disabled={sendingSignedCopy}
+                  disabled={readOnly || sendingSignedCopy}
                   onClick={() => signedFileInputRef.current?.click()}
                   className="flex items-center gap-1.5 px-3 py-2 bg-secondary hover:bg-white/10 text-foreground text-sm font-bold rounded-xl transition-colors disabled:opacity-50"
                 >
@@ -247,7 +249,7 @@ function DocCard({ doc, onUploaded }: DocCardProps) {
           {doc.signatureStatus === "client_signed_pending_review" && (
             <span className="text-xs text-amber-400">Aguardando conferência da Solo</span>
           )}
-          {isEntrada && (
+          {isEntrada && !readOnly && (
             <input ref={fileInputRef} type="file" accept={ALLOWED_EXT} className="hidden"
               onChange={(e) => { const file = e.target.files?.[0]; if (file) handleFileSelect(file); }} />
           )}
@@ -257,7 +259,7 @@ function DocCard({ doc, onUploaded }: DocCardProps) {
               <Eye className="w-3.5 h-3.5" /> Visualizar
             </a>
           )}
-          {isEntrada && (
+          {isEntrada && !readOnly && (
             <button disabled={uploading} onClick={() => fileInputRef.current?.click()}
               className={`flex items-center gap-2 px-4 py-2 text-sm font-bold rounded-xl transition-colors shadow-lg disabled:opacity-50 disabled:cursor-not-allowed ${
                 isUploaded ? "bg-secondary hover:bg-white/10 text-muted-foreground hover:text-foreground shadow-none" : "bg-primary text-primary-foreground hover:bg-primary/90 shadow-primary/20"
@@ -285,14 +287,15 @@ function DocCard({ doc, onUploaded }: DocCardProps) {
       )}
       {isSignatureDocument && doc.signatureStatus === "sent" && doc.signatureDeliveryMode !== "whatsapp" && (
         <div className="mt-4 border-t border-border/50 pt-4">
-          <EmbeddedClicksignSignature
-            documentId={doc.id}
-            onSigned={onUploaded}
-          />
-          <p className="mt-3 text-xs leading-relaxed text-muted-foreground">
-            Se a Clicksign mostrar erro 500, feche e tente abrir novamente. Se persistir,
-            baixe o PDF, assine por fora e use “Reenviar assinado”; o gestor confirmará a cópia.
-          </p>
+          {!readOnly && (
+            <>
+              <EmbeddedClicksignSignature documentId={doc.id} onSigned={onUploaded} />
+              <p className="mt-3 text-xs leading-relaxed text-muted-foreground">
+                Se a Clicksign mostrar erro 500, feche e tente abrir novamente. Se persistir,
+                baixe o PDF, assine por fora e use “Reenviar assinado”; o gestor confirmará a cópia.
+              </p>
+            </>
+          )}
         </div>
       )}
     </motion.div>
@@ -319,7 +322,7 @@ function StaticDocPlaceholder({ name, description }: { name: string; description
 }
 
 function CategorySection({
-  catKey, label, subtitle, sectionNumber, IconComponent, iconBg, iconColor, docs, onUploaded,
+  catKey, label, subtitle, sectionNumber, IconComponent, iconBg, iconColor, docs, onUploaded, readOnly,
 }: {
   catKey: string;
   label: string;
@@ -330,6 +333,7 @@ function CategorySection({
   iconColor: string;
   docs: ClientDocument[];
   onUploaded: () => void;
+  readOnly: boolean;
 }) {
   const [open, setOpen] = useState(true);
   const staticDocs = STATIC_PLACEHOLDERS[catKey];
@@ -392,7 +396,7 @@ function CategorySection({
             <div className="border-t border-border/30 p-6">
               {hasLiveDocs ? (
                 <motion.div variants={staggerContainer} initial="hidden" animate="show" className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  {docs.map((doc) => <DocCard key={doc.id} doc={doc} onUploaded={onUploaded} />)}
+                  {docs.map((doc) => <DocCard key={doc.id} doc={doc} onUploaded={onUploaded} readOnly={readOnly} />)}
                 </motion.div>
               ) : staticDocs ? (
                 <motion.div variants={staggerContainer} initial="hidden" animate="show" className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -414,6 +418,8 @@ function CategorySection({
 
 export default function Documents() {
   const queryClient = useQueryClient();
+  const { user } = useAuth();
+  const readOnly = user?.isReadOnlyView === true;
   const { data: documents = [], isLoading } = useListDocuments();
   const { data: projects } = useListProjects();
   const project = projects?.[0];
@@ -475,6 +481,7 @@ export default function Documents() {
                 iconColor={cat.iconColor}
                 docs={grouped[cat.key] ?? []}
                 onUploaded={handleUploaded}
+                readOnly={readOnly}
               />
             ))}
           </motion.div>

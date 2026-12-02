@@ -13,7 +13,8 @@ import {
   type SectionVisibility,
 } from "@workspace/db/schema";
 import { eq, desc, and } from "drizzle-orm";
-import { requireAdmin, verifyAdminPassword, createAdminSession, deleteAdminSession } from "../lib/adminAuth";
+import { requireAdmin, verifyAdminPassword, createAdminSession, deleteAdminSession, resolveAdminSessionId } from "../lib/adminAuth";
+import { createClientViewSession } from "../lib/auth";
 import { comprovanteStore } from "../lib/comprovanteStore";
 import { ObjectStorageService } from "../lib/objectStorage";
 import { stepCompletionPercent } from "../lib/jestor";
@@ -209,6 +210,39 @@ router.get("/admin/projects/:id", requireAdmin, async (req, res) => {
     req.log.error({ err }, "Admin: failed to get project");
     res.status(500).json({ message: "Erro interno" });
   }
+});
+
+router.post("/admin/projects/:id/view-as-client", requireAdmin, async (req, res) => {
+  const id = Number.parseInt(String(req.params.id), 10);
+  if (!Number.isSafeInteger(id) || id <= 0) {
+    res.status(400).json({ message: "Projeto inválido" });
+    return;
+  }
+  const adminToken = req.cookies?.solo_admin_session;
+  const adminSessionId = adminToken ? await resolveAdminSessionId(adminToken) : null;
+  if (!adminSessionId) {
+    res.status(401).json({ message: "Sessão admin expirada" });
+    return;
+  }
+  const [project] = await db
+    .select({ id: projectsTable.id })
+    .from(projectsTable)
+    .where(eq(projectsTable.id, id))
+    .limit(1);
+  if (!project) {
+    res.status(404).json({ message: "Projeto não encontrado" });
+    return;
+  }
+  const token = await createClientViewSession(id, adminSessionId);
+  res.cookie("solo_view_session", token, {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+    sameSite: "lax",
+    maxAge: 15 * 60 * 1000,
+    path: "/",
+  });
+  req.log.info({ project_id: id, admin_session_id: adminSessionId }, "Admin started client portal view");
+  res.json({ ok: true, expiresInSeconds: 15 * 60 });
 });
 
 router.patch("/admin/projects/:id", requireAdmin, async (req, res) => {

@@ -1,6 +1,7 @@
 import { Router, type IRouter, type Request, type Response } from "express";
 import { openai } from "@workspace/integrations-openai-ai-server";
-import { resolveSession } from "../lib/auth";
+import { resolvePortalSession } from "../lib/auth";
+import { portalSessionCanWrite } from "../lib/client-view-access";
 import { db } from "@workspace/db";
 import { projectsTable } from "@workspace/db/schema";
 import { eq } from "drizzle-orm";
@@ -19,13 +20,18 @@ const STEP_NAMES: Record<number, string> = {
 
 router.post("/chat", async (req: Request, res: Response) => {
   const sessionToken = req.cookies?.solo_session;
-  if (!sessionToken) {
+  const viewToken = req.cookies?.solo_view_session;
+  if (!sessionToken && !viewToken) {
     res.status(401).json({ error: "Não autenticado" });
     return;
   }
-  const session = await resolveSession(sessionToken);
+  const session = await resolvePortalSession(sessionToken, viewToken);
   if (!session) {
     res.status(401).json({ error: "Sessão expirada" });
+    return;
+  }
+  if (!portalSessionCanWrite(session.isReadOnlyView)) {
+    res.status(403).json({ error: "O chat está desativado na visualização somente leitura." });
     return;
   }
 

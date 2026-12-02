@@ -7,6 +7,7 @@ import { format, parseISO } from "date-fns";
 import { ptBR } from "date-fns/locale";
 import { useState, useEffect } from "react";
 import { staggerContainer, itemUp, redBullSpring } from "@/lib/animations";
+import { useAuth } from "@/hooks/use-auth";
 
 type Payment = BasePayment & { comprovanteFilename?: string | null };
 
@@ -24,6 +25,8 @@ function formatBRL(value: number): string {
 }
 
 export default function Finance() {
+  const { user } = useAuth();
+  const readOnly = user?.isReadOnlyView === true;
   const { data: projects, isLoading: projectLoading } = useListProjects();
   const { data: payments, isLoading: paymentsLoading } = useListPayments();
 
@@ -304,7 +307,7 @@ export default function Finance() {
                                     <Download className="w-3.5 h-3.5" />
                                     Baixar
                                   </a>
-                                  <label className="flex items-center gap-1.5 text-xs font-bold text-muted-foreground hover:text-foreground cursor-pointer transition-colors">
+                                  {!readOnly && <label className="flex items-center gap-1.5 text-xs font-bold text-muted-foreground hover:text-foreground cursor-pointer transition-colors">
                                     <Upload className="w-3.5 h-3.5" />
                                     Trocar
                                     <input
@@ -316,17 +319,18 @@ export default function Finance() {
                                         if (file) void handleUpload(p.id, file);
                                       }}
                                     />
-                                  </label>
+                                  </label>}
                                 </div>
                               </div>
                             ) : (
                               <div className="space-y-2">
+                                {readOnly && <p className="text-xs text-muted-foreground">Nenhum comprovante enviado.</p>}
                                 {uploadError === p.id && (
                                   <p className="text-xs text-red-400 font-mono flex items-center gap-1.5">
                                     <span>✕</span> Falha no envio — verifique o formato e tente novamente.
                                   </p>
                                 )}
-                                <label className="flex items-center justify-center gap-2 w-full py-5 rounded-xl border border-dashed border-border hover:border-primary/40 hover:bg-primary/[0.03] cursor-pointer transition-all group">
+                                {!readOnly && <label className="flex items-center justify-center gap-2 w-full py-5 rounded-xl border border-dashed border-border hover:border-primary/40 hover:bg-primary/[0.03] cursor-pointer transition-all group">
                                   {uploading === p.id ? (
                                     <Loader2 className="w-4 h-4 text-primary animate-spin" />
                                   ) : (
@@ -347,7 +351,7 @@ export default function Finance() {
                                       if (file) void handleUpload(p.id, file);
                                     }}
                                   />
-                                </label>
+                                </label>}
                               </div>
                             )}
                           </div>

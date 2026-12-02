@@ -59,6 +59,17 @@ export async function resolveAdminSession(token: string): Promise<boolean> {
   return true;
 }
 
+export async function resolveAdminSessionId(token: string): Promise<number | null> {
+  const tokenHash = hashToken(token);
+  const [session] = await db
+    .select({ id: adminSessionsTable.id, expiresAt: adminSessionsTable.expiresAt })
+    .from(adminSessionsTable)
+    .where(eq(adminSessionsTable.tokenHash, tokenHash))
+    .limit(1);
+  if (!session || session.expiresAt <= new Date()) return null;
+  return session.id;
+}
+
 export async function deleteAdminSession(token: string): Promise<void> {
   const tokenHash = hashToken(token);
   await db.delete(adminSessionsTable).where(eq(adminSessionsTable.tokenHash, tokenHash));

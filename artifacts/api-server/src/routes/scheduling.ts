@@ -1,5 +1,6 @@
 import { Router, type IRouter, type Request, type Response } from "express";
-import { resolveSession } from "../lib/auth";
+import { resolvePortalSession } from "../lib/auth";
+import { portalSessionCanWrite } from "../lib/client-view-access";
 import { db } from "@workspace/db";
 import { schedulingRequestsTable, projectsTable, DEFAULT_SECTION_VISIBILITY, type SectionVisibility } from "@workspace/db/schema";
 import { eq, desc } from "drizzle-orm";
@@ -9,13 +10,14 @@ const router: IRouter = Router();
 
 const SOLO_TEAM_PHONE = process.env.SOLO_TEAM_PHONE ?? "5511999999999";
 
-async function requireAuth(req: Request, res: Response): Promise<{ projectId: number } | null> {
+async function requireAuth(req: Request, res: Response): Promise<{ projectId: number; isReadOnlyView: boolean } | null> {
   const token = req.cookies?.solo_session;
-  if (!token) {
+  const viewToken = req.cookies?.solo_view_session;
+  if (!token && !viewToken) {
     res.status(401).json({ message: "Não autenticado" });
     return null;
   }
-  const session = await resolveSession(token);
+  const session = await resolvePortalSession(token, viewToken);
   if (!session) {
     res.status(401).json({ message: "Sessão expirada" });
     return null;
@@ -62,6 +64,10 @@ router.get("/scheduling", async (req: Request, res: Response) => {
 router.post("/scheduling", async (req: Request, res: Response) => {
   const session = await requireAuth(req, res);
   if (!session) return;
+  if (!portalSessionCanWrite(session.isReadOnlyView)) {
+    res.status(403).json({ message: "Agendamentos estão desativados na visualização somente leitura." });
+    return;
+  }
   if (!(await checkSchedulingEnabled(session.projectId, res))) return;
 
   const { requestedDate, notes } = req.body as { requestedDate?: string; notes?: string };
@@ -113,6 +119,10 @@ router.post("/scheduling", async (req: Request, res: Response) => {
 router.patch("/scheduling/:id/confirm-client", async (req: Request, res: Response) => {
   const session = await requireAuth(req, res);
   if (!session) return;
+  if (!portalSessionCanWrite(session.isReadOnlyView)) {
+    res.status(403).json({ message: "Agendamentos estão desativados na visualização somente leitura." });
+    return;
+  }
   if (!(await checkSchedulingEnabled(session.projectId, res))) return;
 
   const id = Number(req.params.id);

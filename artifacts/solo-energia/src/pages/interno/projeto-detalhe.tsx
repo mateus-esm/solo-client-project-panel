@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link, useRoute, useLocation } from "wouter";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Zap, MapPin, Wallet, TrendingUp, Wrench, FileCheck2, Package, ClipboardList, Mail, MessageCircle, Loader2, CheckCircle2 } from "lucide-react";
+import { ArrowLeft, Zap, MapPin, Wallet, TrendingUp, Wrench, FileCheck2, Package, ClipboardList, Mail, MessageCircle, Loader2, CheckCircle2, Eye } from "lucide-react";
 import { InternalLayout } from "@/components/internal-layout";
 import { ProcessoFicha } from "@/components/processo-ficha";
 import { ChecklistGroups } from "@/components/checklist-groups";
@@ -648,6 +648,26 @@ export default function ProjetoDetalhePage() {
       toast({ title: "Erro ao mudar etapa", description: err.message, variant: "destructive" }),
   });
 
+  const viewAsClient = useMutation({
+    mutationFn: (_preview: Window) => api.post<{ ok: boolean }>(`/admin/projects/${projectId}/view-as-client`, {}),
+    onSuccess: (_result, preview) => {
+      if (!preview.closed) preview.location.replace("/");
+    },
+    onError: (err: Error, preview) => {
+      if (!preview.closed) preview.close();
+      toast({ title: "Não foi possível abrir o portal", description: err.message, variant: "destructive" });
+    },
+  });
+
+  function openClientPortal() {
+    const preview = window.open("about:blank", "_blank");
+    if (!preview) {
+      toast({ title: "Nova aba bloqueada", description: "Permita a abertura de uma nova aba para visualizar o portal.", variant: "destructive" });
+      return;
+    }
+    viewAsClient.mutate(preview);
+  }
+
   const subStageMutation = useMutation({
     mutationFn: (subStage: string) =>
       api.patch(`/internal/projects/${projectId}`, { subStage }),
@@ -714,6 +734,15 @@ export default function ProjetoDetalhePage() {
             </span>
           </div>
           <div className="w-full md:w-64 space-y-3">
+            <Button
+              variant="outline"
+              className="w-full"
+              disabled={viewAsClient.isPending}
+              onClick={openClientPortal}
+            >
+              <Eye className="mr-2 h-4 w-4" />
+              {viewAsClient.isPending ? "Abrindo portal…" : "Ver como cliente"}
+            </Button>
             <div>
               <label className="text-xs text-muted-foreground mb-1 block">Macro-etapa</label>
               <Select

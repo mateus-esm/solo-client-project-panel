@@ -3,7 +3,7 @@ import { Readable } from "stream";
 import { ObjectStorageService, ObjectNotFoundError } from "../lib/objectStorage";
 import { isAssignedHomologacaoPlantFile } from "../lib/homologacao-plant";
 import { canClientAccessHomologacaoDocumentObject } from "../lib/homologacao-document-access";
-import { resolveSession } from "../lib/auth";
+import { resolvePortalSession } from "../lib/auth";
 import { resolveAdminSession } from "../lib/adminAuth";
 import { resolveInstallerSession, INSTALLER_COOKIE } from "../lib/installerAuth";
 import {
@@ -139,17 +139,48 @@ router.get("/storage/objects/*path", async (req: Request, res: Response) => {
 
     let authorized = false;
 
-    // 1. Admin session: full access.
+    const viewToken = req.cookies?.solo_view_session;
+
+    // A preview cookie takes precedence over the admin cookie so the client
+    // portal cannot use the administrator's broader object-storage access.
+    if (viewToken) {
+      const session = await resolvePortalSession(req.cookies?.solo_session, viewToken);
+      if (session) {
+        const [docRecord] = await db
+          .select({
+            projectId: documentsTable.projectId,
+            objectPath: documentsTable.objectPath,
+            signatureStatus: documentsTable.signatureStatus,
+            signatureReleasedAt: documentsTable.signatureReleasedAt,
+            signatureResubmissionObjectPath: documentsTable.signatureResubmissionObjectPath,
+          })
+          .from(documentsTable)
+          .where(or(
+            eq(documentsTable.objectPath, objectPath),
+            eq(documentsTable.signatureResubmissionObjectPath, objectPath),
+          ))
+          .limit(1);
+        if (docRecord && docRecord.projectId === session.projectId) {
+          authorized = canClientAccessHomologacaoDocumentObject({
+            sessionProjectId: session.projectId,
+            requestedObjectPath: objectPath,
+            document: docRecord,
+          });
+        }
+      }
+    }
+
+    // 1. Admin session: full access outside client preview.
     const adminToken = req.cookies?.solo_admin_session;
-    if (adminToken && (await resolveAdminSession(adminToken))) {
+    if (!viewToken && adminToken && (await resolveAdminSession(adminToken))) {
       authorized = true;
     }
 
     // 2. Client session: only documents belonging to their own project.
-    if (!authorized) {
+    if (!authorized && !viewToken) {
       const sessionToken = req.cookies?.solo_session;
       if (sessionToken) {
-        const session = await resolveSession(sessionToken);
+        const session = await resolvePortalSession(sessionToken);
         if (session) {
           const [docRecord] = await db
             .select({
