@@ -223,7 +223,7 @@ export interface ClientIntakeSubmission {
   id: number;
   projectId: number;
   status: "draft" | "submitted";
-  data: Record<string, string>;
+  data: Record<string, unknown>;
   submittedAt: string | null;
   createdAt: string;
   updatedAt: string;

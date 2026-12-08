@@ -17,6 +17,7 @@ import {
   Loader2,
   LockKeyhole,
   MapPin,
+  Plus,
   RefreshCw,
   Save,
   ShieldCheck,
@@ -30,6 +31,14 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { useAuth } from "@/hooks/use-auth";
 import { itemUp, redBullSpring, staggerContainer } from "@/lib/animations";
+import {
+  createRateioUnit,
+  isRateioDocumentName,
+  MAX_RATEIO_UNITS,
+  parseRateioUnits,
+  rateioDocumentName,
+  type RateioUnit,
+} from "@/lib/client-intake-rateio";
 
 type IntakeForm = {
   nomeCompleto: string;
@@ -43,8 +52,7 @@ type IntakeForm = {
   email: string;
   numeroUnidadeConsumidora: string;
   senhaUnidadeConsumidora: string;
-  numeroUnidadeConsumidoraRateio: string;
-  senhaUnidadeConsumidoraRateio: string;
+  unidadesRateio: RateioUnit[];
 };
 
 type IntakeResponse = {
@@ -53,7 +61,18 @@ type IntakeResponse = {
   documents?: Document[];
 };
 
-type FieldName = keyof IntakeForm;
+type FieldName =
+  | "nomeCompleto"
+  | "tipoDocumento"
+  | "cpf"
+  | "cnpj"
+  | "rgCnh"
+  | "titularidadeUnidadeConsumidora"
+  | "enderecoInstalacao"
+  | "telefone"
+  | "email"
+  | "numeroUnidadeConsumidora"
+  | "senhaUnidadeConsumidora";
 
 const INITIAL_FORM: IntakeForm = {
   nomeCompleto: "",
@@ -67,8 +86,7 @@ const INITIAL_FORM: IntakeForm = {
   email: "",
   numeroUnidadeConsumidora: "",
   senhaUnidadeConsumidora: "",
-  numeroUnidadeConsumidoraRateio: "",
-  senhaUnidadeConsumidoraRateio: "",
+  unidadesRateio: [],
 };
 
 const FIELD_ALIASES: Record<FieldName, string[]> = {
@@ -101,18 +119,6 @@ const FIELD_ALIASES: Record<FieldName, string[]> = {
     "senha_unidade_consumidora",
     "consumerUnitPassword",
   ],
-  numeroUnidadeConsumidoraRateio: [
-    "numeroUnidadeConsumidoraRateio",
-    "numero_unidade_consumidora_rateio",
-    "rateioUnidadeConsumidora",
-    "rateioUnitNumber",
-  ],
-  senhaUnidadeConsumidoraRateio: [
-    "senhaUnidadeConsumidoraRateio",
-    "senha_unidade_consumidora_rateio",
-    "rateioSenha",
-    "rateioAccessPassword",
-  ],
 };
 
 const requiredFields: FieldName[] = [
@@ -144,9 +150,25 @@ function formFromResponse(response: IntakeResponse): IntakeForm {
     const value = readField(data, field);
     if (value) next[field] = value as never;
   });
+  next.unidadesRateio = parseRateioUnits(data);
   const documentType = readField(data, "tipoDocumento").toLowerCase();
   next.tipoDocumento = documentType === "cnpj" ? "cnpj" : "cpf";
+  if (
+    next.unidadesRateio.length === 0 &&
+    response.documents?.some((document) => document.name === rateioDocumentName(0) && Boolean(document.fileUrl))
+  ) {
+    next.unidadesRateio = [createRateioUnit()];
+  }
   return next;
+}
+
+function formToPayload(form: IntakeForm) {
+  const firstRateioUnit = form.unidadesRateio[0];
+  return {
+    ...form,
+    numeroUnidadeConsumidoraRateio: firstRateioUnit?.numero ?? "",
+    senhaUnidadeConsumidoraRateio: firstRateioUnit?.senha ?? "",
+  };
 }
 
 function getSubmissionStatus(submission: Record<string, unknown> | null | undefined): "draft" | "submitted" {
@@ -339,6 +361,7 @@ export default function ClientIntake() {
   const [intakeDocuments, setIntakeDocuments] = useState<Document[]>([]);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [showOptional, setShowOptional] = useState(false);
+  const [rateioValidationError, setRateioValidationError] = useState<string | null>(null);
   const fieldsDisabled = readOnly || (submissionStatus === "submitted" && !editingSubmitted);
 
   const documents = intakeDocuments;
@@ -362,6 +385,7 @@ export default function ClientIntake() {
       setForm(loadedForm);
       setSavedForm(loadedForm);
       setIntakeDocuments(Array.isArray(payload.documents) ? payload.documents : []);
+      setShowOptional(loadedForm.unidadesRateio.length > 0);
       setSubmissionStatus(getSubmissionStatus(payload.submission));
       setEditingSubmitted(false);
       setLoadState("ready");
@@ -381,6 +405,28 @@ export default function ClientIntake() {
     setSubmitError(null);
   };
 
+  const updateRateioUnit = (index: number, changes: Partial<RateioUnit>) => {
+    setForm((current) => ({
+      ...current,
+      unidadesRateio: current.unidadesRateio.map((unit, unitIndex) =>
+        unitIndex === index ? { ...unit, ...changes } : unit,
+      ),
+    }));
+    setRateioValidationError(null);
+    setSubmitError(null);
+  };
+
+  const refreshIntakeDocuments = async () => {
+    try {
+      const response = await fetch("/api/client-intake", { credentials: "include" });
+      if (!response.ok) return;
+      const payload = (await response.json()) as IntakeResponse;
+      setIntakeDocuments(Array.isArray(payload.documents) ? payload.documents : []);
+    } catch {
+      // Saving the form is successful even if a follow-up read for file slots fails.
+    }
+  };
+
   const validate = () => {
     const next: Partial<Record<FieldName, string>> = {};
     requiredFields.forEach((field) => {
@@ -392,8 +438,14 @@ export default function ClientIntake() {
     if (form.tipoDocumento === "cpf" && !form.cpf.trim()) next.cpf = "Informe o CPF do titular.";
     if (form.tipoDocumento === "cnpj" && !form.cnpj.trim()) next.cnpj = "Informe o CNPJ do titular.";
     if (form.email && !/^\S+@\S+\.\S+$/.test(form.email)) next.email = "Confira o formato do e-mail.";
+    const rateioIsIncomplete = form.unidadesRateio.some((unit) =>
+      !unit.numero.trim() || !unit.trocaTitularidade || !unit.dataTrocaTitularidade,
+    );
+    setRateioValidationError(rateioIsIncomplete
+      ? "Para cada unidade, informe o número, se a titularidade foi trocada e a data concluída ou prevista."
+      : null);
     setErrors(next);
-    return Object.keys(next).length === 0;
+    return Object.keys(next).length === 0 && !rateioIsIncomplete;
   };
 
   const saveDraft = async (announce = true) => {
@@ -411,7 +463,7 @@ export default function ClientIntake() {
         method: "PATCH",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ data: form }),
+        body: JSON.stringify({ data: formToPayload(form) }),
       });
       if (!response.ok) {
         const data = (await response.json().catch(() => ({}))) as { message?: string };
@@ -421,6 +473,7 @@ export default function ClientIntake() {
       setSubmissionStatus(isCorrection ? "submitted" : "draft");
       setEditingSubmitted(false);
       setLastSavedAt(new Date());
+      await refreshIntakeDocuments();
       if (announce) toast.success(isCorrection ? "Correções salvas. Seus dados enviados foram atualizados." : "Rascunho salvo.");
     } catch (error) {
       const message = getErrorMessage(error, "Não foi possível salvar o rascunho.");
@@ -447,7 +500,7 @@ export default function ClientIntake() {
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ data: form }),
+        body: JSON.stringify({ data: formToPayload(form) }),
       });
       if (!response.ok) {
         const data = (await response.json().catch(() => ({}))) as { message?: string; errors?: Record<string, string> };
@@ -458,6 +511,7 @@ export default function ClientIntake() {
       setSavedForm(form);
       setEditingSubmitted(false);
       setLastSavedAt(new Date());
+      await refreshIntakeDocuments();
       toast.success("Dados enviados para a equipe Solo Energia.");
     } catch (error) {
       const message = getErrorMessage(error, "Não foi possível enviar os dados.");
@@ -599,9 +653,97 @@ export default function ClientIntake() {
               <AnimatePresence initial={false}>
                 {showOptional && (
                   <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }} className="overflow-hidden">
-                    <div className="grid gap-5 border-t border-white/[0.07] pt-6 mt-6 md:grid-cols-2">
-                      <Field label="Número da unidade de rateio" name="numeroUnidadeConsumidoraRateio" value={form.numeroUnidadeConsumidoraRateio} onChange={(value) => updateField("numeroUnidadeConsumidoraRateio", value)} placeholder="Número da unidade adicional" disabled={fieldsDisabled} />
-                      <Field label="Senha de acesso da unidade de rateio" name="senhaUnidadeConsumidoraRateio" value={form.senhaUnidadeConsumidoraRateio} onChange={(value) => updateField("senhaUnidadeConsumidoraRateio", value)} type="password" placeholder="Senha da unidade adicional" disabled={fieldsDisabled} />
+                    <div className="mt-6 space-y-4 border-t border-white/[0.07] pt-6">
+                      {form.unidadesRateio.map((unit, index) => {
+                        const unitDocument = intakeDocuments.find((document) => document.name === rateioDocumentName(index));
+                        const dateLabel = unit.trocaTitularidade === "sim"
+                          ? "Data em que a troca foi concluída"
+                          : "Previsão para concluir a troca";
+                        return (
+                          <div key={unit.id} className="rounded-2xl border border-white/[0.08] bg-background/35 p-4 sm:p-5" data-testid={`rateio-unit-${index + 1}`}>
+                            <div className="mb-4 flex items-center justify-between gap-3">
+                              <h3 className="text-sm font-semibold">Unidade de rateio {index + 1}</h3>
+                              <span className="text-[10px] uppercase tracking-wider text-muted-foreground">Opcional</span>
+                            </div>
+                            <div className="grid gap-4 md:grid-cols-2">
+                              <Field
+                                label="Número da unidade consumidora"
+                                name={`rateio-${unit.id}-numero`}
+                                value={unit.numero}
+                                onChange={(value) => updateRateioUnit(index, { numero: value })}
+                                placeholder="Número da unidade"
+                                disabled={fieldsDisabled}
+                              />
+                              <Field
+                                label="Senha de acesso da unidade"
+                                name={`rateio-${unit.id}-senha`}
+                                value={unit.senha}
+                                onChange={(value) => updateRateioUnit(index, { senha: value })}
+                                type="password"
+                                placeholder="Senha da unidade"
+                                disabled={fieldsDisabled}
+                              />
+                              <div className="space-y-2">
+                                <Label htmlFor={`rateio-${unit.id}-titularidade`} className="text-sm font-semibold text-foreground/90">
+                                  A troca de titularidade foi feita?
+                                </Label>
+                                <select
+                                  id={`rateio-${unit.id}-titularidade`}
+                                  value={unit.trocaTitularidade}
+                                  onChange={(event) => updateRateioUnit(index, {
+                                    trocaTitularidade: event.target.value as RateioUnit["trocaTitularidade"],
+                                    dataTrocaTitularidade: "",
+                                  })}
+                                  disabled={fieldsDisabled}
+                                  className="h-12 w-full rounded-xl border border-white/[0.09] bg-background/55 px-4 text-[15px] text-foreground focus:border-primary/70 focus:outline-none focus:ring-2 focus:ring-primary/20 disabled:opacity-50"
+                                >
+                                  <option value="">Selecione</option>
+                                  <option value="sim">Sim</option>
+                                  <option value="nao">Não</option>
+                                </select>
+                              </div>
+                              {unit.trocaTitularidade && (
+                                <Field
+                                  label={dateLabel}
+                                  name={`rateio-${unit.id}-data`}
+                                  value={unit.dataTrocaTitularidade}
+                                  onChange={(value) => updateRateioUnit(index, { dataTrocaTitularidade: value })}
+                                  type="date"
+                                  disabled={fieldsDisabled}
+                                />
+                              )}
+                            </div>
+                            <div className="mt-4">
+                              {unitDocument ? (
+                                <DocumentUploadCard document={unitDocument} onUploaded={handleUploaded} readOnly={readOnly} />
+                              ) : (
+                                <p className="rounded-xl border border-dashed border-white/10 p-3 text-xs text-muted-foreground">
+                                  Salve as informações para liberar o envio da conta desta unidade.
+                                </p>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                      {rateioValidationError && (
+                        <p className="text-xs text-red-300" role="alert">{rateioValidationError}</p>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setForm((current) => ({ ...current, unidadesRateio: [...current.unidadesRateio, createRateioUnit()] }));
+                          setShowOptional(true);
+                          setRateioValidationError(null);
+                        }}
+                        disabled={fieldsDisabled || form.unidadesRateio.length >= MAX_RATEIO_UNITS}
+                        className="inline-flex h-10 items-center gap-2 rounded-xl border border-primary/30 px-4 text-sm font-semibold text-primary transition hover:bg-primary/10 disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        <Plus className="h-4 w-4" />
+                        Adicionar unidade
+                      </button>
+                      <p className="text-[11px] text-muted-foreground">
+                        Cada unidade pode ter sua conta de energia anexada. PDF, JPG ou PNG · até 10 MB.
+                      </p>
                     </div>
                   </motion.div>
                 )}
@@ -724,7 +866,9 @@ export default function ClientIntake() {
                     {requiredDocuments.length > 0 && <span>{requiredUploadedCount}/{requiredDocuments.length} obrigatórios</span>}
                   </div>
                   <motion.div variants={staggerContainer} initial="hidden" animate="show" className="mt-3 space-y-3">
-                    {documents.map((document) => <DocumentUploadCard key={document.id} document={document} onUploaded={handleUploaded} readOnly={readOnly} />)}
+                    {documents
+                      .filter((document) => !isRateioDocumentName(document.name))
+                      .map((document) => <DocumentUploadCard key={document.id} document={document} onUploaded={handleUploaded} readOnly={readOnly} />)}
                   </motion.div>
                 </>
               )}

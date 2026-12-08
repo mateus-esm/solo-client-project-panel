@@ -311,7 +311,15 @@ const intakeDataSchema = z.object({
   senhaUnidadeConsumidora: z.string().max(200).optional(),
   numeroUnidadeConsumidoraRateio: z.string().trim().max(80).optional(),
   senhaUnidadeConsumidoraRateio: z.string().max(200).optional(),
+  unidadesRateio: z.array(z.object({
+    id: z.string().min(1).max(80),
+    numero: z.string().trim().max(80),
+    senha: z.string().max(200),
+    trocaTitularidade: z.enum(["", "sim", "nao"]),
+    dataTrocaTitularidade: z.string().regex(/^(?:|[0-9]{4}-[0-9]{2}-[0-9]{2})$/),
+  })).max(20).optional(),
 });
+type IntakeData = z.infer<typeof intakeDataSchema>;
 
 const requiredIntakeFields = [
   ["nomeCompleto", "Nome completo"],
@@ -324,17 +332,27 @@ const requiredIntakeFields = [
   ["senhaUnidadeConsumidora", "Senha de acesso da unidade consumidora"],
 ] as const;
 
-function intakeValidationErrors(data: Record<string, string>) {
+function intakeValidationErrors(data: IntakeData) {
   const errors: Record<string, string> = {};
   for (const [field, label] of requiredIntakeFields) {
-    if (!data[field]?.trim()) errors[field] = `${label} é obrigatório.`;
+    const value = data[field];
+    if (typeof value !== "string" || !value.trim()) errors[field] = `${label} é obrigatório.`;
   }
-  if (data.nomeCompleto?.trim() && data.nomeCompleto.trim().split(/\s+/).length < 2) {
+  const nomeCompleto = typeof data.nomeCompleto === "string" ? data.nomeCompleto : "";
+  if (nomeCompleto.trim() && nomeCompleto.trim().split(/\s+/).length < 2) {
     errors.nomeCompleto = "Informe nome e sobrenome para a assinatura.";
   }
   if (data.tipoDocumento === "cnpj" && !data.cnpj?.trim()) errors.cnpj = "Informe o CNPJ do titular.";
   if (data.tipoDocumento !== "cnpj" && !data.cpf?.trim()) errors.cpf = "Informe o CPF do titular.";
   if (data.email && !/^\S+@\S+\.\S+$/.test(data.email)) errors.email = "Informe um e-mail válido.";
+  const rateioUnits = data.unidadesRateio ?? [];
+  if (rateioUnits.some((unit) =>
+    !unit.numero.trim() ||
+    !unit.trocaTitularidade ||
+    !unit.dataTrocaTitularidade.trim()
+  )) {
+    errors.unidadesRateio = "Informe o número da unidade, o status da titularidade e a data de conclusão ou previsão para cada unidade de rateio.";
+  }
   return errors;
 }
 
@@ -376,7 +394,7 @@ router.get("/client-intake", requireAuth, async (req, res) => {
   }
 });
 
-async function saveClientIntake(projectId: number, data: Record<string, string>, submit: boolean) {
+async function saveClientIntake(projectId: number, data: IntakeData, submit: boolean) {
   const now = new Date();
   const [existing] = await db
     .select({
@@ -425,6 +443,7 @@ async function saveClientIntake(projectId: number, data: Record<string, string>,
         .where(eq(clientsTable.id, project.clientId));
     }
   }
+  await ensureClientIntakeDocuments(projectId);
   return saved;
 }
 
@@ -440,7 +459,7 @@ router.patch("/client-intake", requireAuth, requireWritableSession, async (req, 
       .from(clientIntakeSubmissionsTable)
       .where(eq(clientIntakeSubmissionsTable.projectId, projectId))
       .limit(1);
-    const data = parsed.data as Record<string, string>;
+    const data = parsed.data;
     if (existing?.status === "submitted") {
       const errors = intakeValidationErrors(data);
       if (Object.keys(errors).length) {
@@ -463,7 +482,7 @@ router.post("/client-intake/submit", requireAuth, requireWritableSession, async 
       res.status(400).json({ message: "Dados inválidos", errors: parsed.error.issues });
       return;
     }
-    const data = parsed.data as Record<string, string>;
+    const data = parsed.data;
     const errors = intakeValidationErrors(data);
     if (Object.keys(errors).length) {
       res.status(400).json({ message: "Revise os campos obrigatórios antes de enviar.", errors });

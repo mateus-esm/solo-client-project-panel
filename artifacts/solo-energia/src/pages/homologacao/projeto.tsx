@@ -23,6 +23,7 @@ import { trackEvent } from "@/lib/analytics";
 import { formatBRL, type InternalProject } from "@/lib/internal-api";
 import { isHomologacaoWorkflowDocumentName } from "@workspace/db/homologacao-workflow";
 import type { HomologacaoPlant } from "@/lib/homologacao-api";
+import { parseRateioUnits } from "@/lib/client-intake-rateio";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -74,7 +75,7 @@ interface ProjectDetail {
   checklist: Array<{ id: number }>;
   documents: Document[];
   services: Service[];
-  clientIntake: { status: string; data: Record<string, string | undefined> } | null;
+  clientIntake: { status: string; data: Record<string, unknown> } | null;
   contract: {
     id: number;
     status: string;
@@ -210,16 +211,18 @@ function NotesEditor({
 
 function ClientIntakePanel({ intake }: { intake: ProjectDetail["clientIntake"] }) {
   const d = intake?.data ?? {};
+  const rateioUnits = parseRateioUnits(d);
+  const displayValue = (value: unknown) =>
+    typeof value === "string" || typeof value === "number" ? String(value) : "";
   const rows = [
-    ["Titular", d.nomeCompleto],
-    ["CPF/CNPJ", d.cpf],
-    ["RG/CNH", d.rgCnh],
-    ["Titularidade", d.titularidadeUnidadeConsumidora],
-    ["Endereço da instalação", d.enderecoInstalacao],
-    ["Telefone", d.telefone],
-    ["E-mail", d.email],
-    ["UC titular", d.numeroUnidadeConsumidora],
-    ["UC de rateio", d.numeroUnidadeRateio],
+    ["Titular", displayValue(d.nomeCompleto)],
+    ["CPF/CNPJ", displayValue(d.cpf)],
+    ["RG/CNH", displayValue(d.rgCnh)],
+    ["Titularidade", displayValue(d.titularidadeUnidadeConsumidora)],
+    ["Endereço da instalação", displayValue(d.enderecoInstalacao)],
+    ["Telefone", displayValue(d.telefone)],
+    ["E-mail", displayValue(d.email)],
+    ["UC titular", displayValue(d.numeroUnidadeConsumidora)],
   ].filter(([, v]) => Boolean(v));
   return (
     <div className="bg-card border border-white/5 rounded-3xl p-6">
@@ -239,6 +242,24 @@ function ClientIntakePanel({ intake }: { intake: ProjectDetail["clientIntake"] }
               <p className="text-sm text-foreground mt-0.5 break-words">{value}</p>
             </div>
           ))}
+        </div>
+      )}
+      {rateioUnits.length > 0 && (
+        <div className="mt-5 border-t border-white/5 pt-5">
+          <p className="mb-3 text-xs uppercase tracking-wider text-muted-foreground">Unidades para rateio</p>
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+            {rateioUnits.map((unit, index) => (
+              <div key={unit.id} className="rounded-xl bg-background/50 px-3 py-3" data-testid={`technician-rateio-unit-${index + 1}`}>
+                <p className="text-xs font-semibold text-foreground">Unidade {index + 1} · {unit.numero || "Número não informado"}</p>
+                <p className="mt-1 text-[11px] text-muted-foreground">
+                  Troca de titularidade: {unit.trocaTitularidade === "sim" ? "Sim" : unit.trocaTitularidade === "nao" ? "Não" : "Não informado"}
+                  {unit.dataTrocaTitularidade
+                    ? ` · ${unit.trocaTitularidade === "sim" ? "Concluída em" : "Previsão"} ${new Date(`${unit.dataTrocaTitularidade}T00:00:00`).toLocaleDateString("pt-BR")}`
+                    : ""}
+                </p>
+              </div>
+            ))}
+          </div>
         </div>
       )}
     </div>

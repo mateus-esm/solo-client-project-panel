@@ -14,6 +14,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { HomologacaoPaymentPanel } from "@/components/homologacao-payment-panel";
+import { parseRateioUnits } from "@/lib/client-intake-rateio";
 import {
   Select,
   SelectContent,
@@ -289,17 +290,18 @@ function ClientIntakePanel({
     ? "bg-emerald-500/15 text-emerald-400"
     : clientIntake ? "bg-amber-500/15 text-amber-400" : "bg-white/5 text-muted-foreground";
   const intakeData = clientIntake?.data ?? {};
+  const rateioUnits = parseRateioUnits(intakeData);
+  const displayValue = (value: unknown) =>
+    typeof value === "string" || typeof value === "number" ? String(value) : "";
   const dataRows = [
-    ["CPF/CNPJ", intakeData.cpf],
-    ["RG/CNH", intakeData.rgCnh],
-    ["Titularidade", intakeData.titularidadeUnidadeConsumidora],
-    ["Endereço da instalação", intakeData.enderecoInstalacao],
-    ["Telefone", intakeData.telefone || project.clientPhone],
-    ["E-mail", intakeData.email || project.clientEmail],
-    ["UC titular", intakeData.numeroUnidadeConsumidora],
-    ["UC de rateio", intakeData.numeroUnidadeRateio],
-    ["Senha da UC", intakeData.senhaUnidadeConsumidora ? "Cadastrada (oculta)" : undefined],
-    ["Senha da UC de rateio", intakeData.senhaUnidadeRateio ? "Cadastrada (oculta)" : undefined],
+    ["CPF/CNPJ", displayValue(intakeData.cpf)],
+    ["RG/CNH", displayValue(intakeData.rgCnh)],
+    ["Titularidade", displayValue(intakeData.titularidadeUnidadeConsumidora)],
+    ["Endereço da instalação", displayValue(intakeData.enderecoInstalacao)],
+    ["Telefone", displayValue(intakeData.telefone) || project.clientPhone || ""],
+    ["E-mail", displayValue(intakeData.email) || project.clientEmail || ""],
+    ["UC titular", displayValue(intakeData.numeroUnidadeConsumidora)],
+    ["Senha da UC", intakeData.senhaUnidadeConsumidora ? "Cadastrada (oculta)" : ""],
   ].filter(([, value]) => Boolean(value));
 
   return (
@@ -326,15 +328,15 @@ function ClientIntakePanel({
         </div>
         <div className="rounded-xl bg-background/50 px-3 py-3">
           <p className="text-[11px] text-muted-foreground">Titular</p>
-          <p className="text-sm text-foreground font-medium mt-1 truncate">{clientIntake?.data?.nomeCompleto || "—"}</p>
+          <p className="text-sm text-foreground font-medium mt-1 truncate">{displayValue(intakeData.nomeCompleto) || "—"}</p>
         </div>
         <div className="rounded-xl bg-background/50 px-3 py-3">
           <p className="text-[11px] text-muted-foreground">Unidade consumidora</p>
-          <p className="text-sm text-foreground font-medium mt-1 truncate">{clientIntake?.data?.numeroUnidadeConsumidora || "—"}</p>
+          <p className="text-sm text-foreground font-medium mt-1 truncate">{displayValue(intakeData.numeroUnidadeConsumidora) || "—"}</p>
         </div>
         <div className="rounded-xl bg-background/50 px-3 py-3">
           <p className="text-[11px] text-muted-foreground">Contato</p>
-          <p className="text-sm text-foreground font-medium mt-1 truncate">{clientIntake?.data?.telefone || project.clientPhone || "—"}</p>
+          <p className="text-sm text-foreground font-medium mt-1 truncate">{displayValue(intakeData.telefone) || project.clientPhone || "—"}</p>
         </div>
       </div>
 
@@ -384,6 +386,25 @@ function ClientIntakePanel({
               <div key={label} className="min-w-0">
                 <p className="text-[11px] text-muted-foreground">{label}</p>
                 <p className="text-sm text-foreground truncate mt-0.5">{value}</p>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {rateioUnits.length > 0 && (
+        <div className="mt-5 border-t border-white/5 pt-5">
+          <p className="mb-3 text-xs uppercase tracking-wider text-muted-foreground">Unidades para rateio</p>
+          <div className="grid gap-3 md:grid-cols-2">
+            {rateioUnits.map((unit, index) => (
+              <div key={unit.id} className="rounded-xl bg-background/50 px-3 py-3" data-testid={`admin-rateio-unit-${index + 1}`}>
+                <p className="text-xs font-semibold text-foreground">Unidade {index + 1} · {unit.numero || "Número não informado"}</p>
+                <p className="mt-1 text-[11px] text-muted-foreground">
+                  Troca de titularidade: {unit.trocaTitularidade === "sim" ? "Sim" : unit.trocaTitularidade === "nao" ? "Não" : "Não informado"}
+                  {unit.dataTrocaTitularidade
+                    ? ` · ${unit.trocaTitularidade === "sim" ? "Concluída em" : "Previsão"} ${new Date(`${unit.dataTrocaTitularidade}T00:00:00`).toLocaleDateString("pt-BR")}`
+                    : ""}
+                </p>
               </div>
             ))}
           </div>

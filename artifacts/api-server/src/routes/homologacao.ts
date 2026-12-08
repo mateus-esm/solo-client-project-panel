@@ -1654,6 +1654,30 @@ router.get("/homologacao/projects/:id", requireHomologacao, async (req, res) => 
             email: d.email,
             numeroUnidadeConsumidora: d.numeroUnidadeConsumidora,
             numeroUnidadeRateio: d.numeroUnidadeRateio,
+            unidadesRateio: Array.isArray(d.unidadesRateio)
+              ? d.unidadesRateio.map((value, index) => {
+                  const unit = value && typeof value === "object"
+                    ? value as Record<string, unknown>
+                    : {};
+                  return {
+                    id: typeof unit.id === "string" ? unit.id : `rateio-${index + 1}`,
+                    numero: typeof unit.numero === "string" ? unit.numero : "",
+                    trocaTitularidade: unit.trocaTitularidade === "sim" || unit.trocaTitularidade === "nao"
+                      ? unit.trocaTitularidade
+                      : "",
+                    dataTrocaTitularidade: typeof unit.dataTrocaTitularidade === "string"
+                      ? unit.dataTrocaTitularidade
+                      : "",
+                  };
+                })
+              : typeof d.numeroUnidadeConsumidoraRateio === "string" && d.numeroUnidadeConsumidoraRateio
+                ? [{
+                    id: "rateio-legado-1",
+                    numero: d.numeroUnidadeConsumidoraRateio,
+                    trocaTitularidade: "",
+                    dataTrocaTitularidade: "",
+                  }]
+                : [],
           },
         }
       : null;
