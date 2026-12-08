@@ -250,6 +250,39 @@ function ClientIntakePanel({
     onError: (err: Error) => toast({ title: "Erro ao enviar convite", description: err.message, variant: "destructive" }),
   });
 
+  const replaceClientDocument = useMutation({
+    mutationFn: async ({ document, file }: { document: ProjectDocument; file: File }) => {
+      const allowedTypes = ["application/pdf", "image/jpeg", "image/png"];
+      if (!allowedTypes.includes(file.type)) {
+        throw new Error("Use um arquivo PDF, JPG ou PNG.");
+      }
+      if (file.size > 10 * 1024 * 1024) {
+        throw new Error("O arquivo excede o limite de 10 MB.");
+      }
+
+      const form = new FormData();
+      form.append("file", file);
+      const response = await fetch(`/api/admin/documents/${document.id}/upload`, {
+        method: "POST",
+        credentials: "include",
+        body: form,
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.message ?? "Não foi possível substituir o documento.");
+      return result;
+    },
+    onSuccess: (_result, { document }) => {
+      queryClient.invalidateQueries({ queryKey: invalidateKey });
+      queryClient.invalidateQueries({ queryKey: ["homologacao-kanban"] });
+      toast({
+        title: "Documento atualizado",
+        description: `${document.name}: a nova versão aparecerá ao técnico quando o acesso aos documentos do projeto estiver liberado.`,
+      });
+    },
+    onError: (err: Error) =>
+      toast({ title: "Falha ao atualizar documento", description: err.message, variant: "destructive" }),
+  });
+
   const received = documents.filter((document) => Boolean(document.fileUrl));
   const statusLabel = clientIntake?.status === "submitted" ? "Ficha enviada pelo cliente" : clientIntake ? "Rascunho salvo pelo cliente" : "Ainda não iniciada";
   const statusClass = clientIntake?.status === "submitted"
@@ -308,14 +341,36 @@ function ClientIntakePanel({
       {documents.length > 0 && (
         <div className="space-y-2 mt-5">
           {documents.map((document) => (
-            <div key={document.id} className="flex items-center justify-between gap-3 rounded-xl bg-background/50 px-3 py-2.5">
+            <div key={document.id} className="flex flex-col gap-2 rounded-xl bg-background/50 px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between">
               <div className="min-w-0">
                 <p className="text-sm text-foreground truncate">{document.name}</p>
                 <p className="text-[11px] text-muted-foreground">{document.required ? "Obrigatório" : "Opcional"} · {document.fileUrl ? "Recebido" : "Pendente"}</p>
               </div>
-              {document.fileUrl ? (
-                <a href={document.fileUrl} target="_blank" rel="noreferrer" className="text-xs text-primary hover:underline shrink-0">Abrir</a>
-              ) : null}
+              <div className="flex shrink-0 items-center gap-3">
+                {document.fileUrl ? (
+                  <a href={document.fileUrl} target="_blank" rel="noreferrer" className="text-xs text-primary hover:underline">Abrir</a>
+                ) : null}
+                {document.category === "entrada" && (
+                  <label className={`inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-primary/25 px-2.5 text-xs font-medium text-primary hover:bg-primary/10 ${replaceClientDocument.isPending ? "pointer-events-none opacity-50" : ""}`}>
+                    {replaceClientDocument.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Upload className="h-3.5 w-3.5" />}
+                    {replaceClientDocument.isPending ? "Enviando…" : document.fileUrl ? "Substituir arquivo" : "Anexar arquivo"}
+                    <input
+                      type="file"
+                      accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
+                      className="sr-only"
+                      disabled={replaceClientDocument.isPending}
+                      onChange={(event) => {
+                        const file = event.target.files?.[0];
+                        if (file && (!document.fileUrl || window.confirm(`Substituir "${document.name}" pelo arquivo selecionado?`))) {
+                          replaceClientDocument.mutate({ document, file });
+                        }
+                        event.target.value = "";
+                      }}
+                      aria-label={`${document.fileUrl ? "Substituir" : "Anexar"} ${document.name}`}
+                    />
+                  </label>
+                )}
+              </div>
             </div>
           ))}
         </div>
