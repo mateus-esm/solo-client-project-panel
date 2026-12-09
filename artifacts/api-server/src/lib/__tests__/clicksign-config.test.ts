@@ -14,7 +14,6 @@ describe("Clicksign environment configuration", () => {
     expect(getClicksignConfig()).toMatchObject({
       environment: "sandbox",
       apiRoot: "https://sandbox.clicksign.com/api/v3",
-      widgetEndpoint: "https://sandbox.clicksign.com",
       apiKey: "sandbox-key",
     });
   });
@@ -27,7 +26,6 @@ describe("Clicksign environment configuration", () => {
     expect(getClicksignConfig()).toMatchObject({
       environment: "production",
       apiRoot: "https://app.clicksign.com/api/v3",
-      widgetEndpoint: "https://app.clicksign.com",
       apiKey: "production-key",
       webhookSecret: "production-webhook",
     });

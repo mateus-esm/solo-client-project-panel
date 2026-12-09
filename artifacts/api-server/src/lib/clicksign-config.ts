@@ -3,19 +3,16 @@ export type ClicksignEnvironment = "sandbox" | "production";
 const CONFIG = {
   sandbox: {
     apiRoot: "https://sandbox.clicksign.com/api/v3",
-    widgetEndpoint: "https://sandbox.clicksign.com",
     apiKeyName: "CLICKSIGN_SANDBOX_API_KEY",
     webhookSecretName: "CLICKSIGN_SANDBOX_WEBHOOK_SECRET",
   },
   production: {
     apiRoot: "https://app.clicksign.com/api/v3",
-    widgetEndpoint: "https://app.clicksign.com",
     apiKeyName: "CLICKSIGN_PRODUCTION_API_KEY",
     webhookSecretName: "CLICKSIGN_PRODUCTION_WEBHOOK_SECRET",
   },
 } satisfies Record<ClicksignEnvironment, {
   apiRoot: string;
-  widgetEndpoint: string;
   apiKeyName: string;
   webhookSecretName: string;
 }>;
@@ -33,7 +30,6 @@ export function getClicksignConfig(environment: ClicksignEnvironment = getClicks
   return {
     environment,
     apiRoot: config.apiRoot,
-    widgetEndpoint: config.widgetEndpoint,
     apiKey: process.env[config.apiKeyName]?.trim(),
     webhookSecret: process.env[config.webhookSecretName]?.trim(),
   };

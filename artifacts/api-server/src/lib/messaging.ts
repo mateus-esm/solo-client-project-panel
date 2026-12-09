@@ -253,7 +253,7 @@ export function buildHomologacaoSignatureInviteText(
   projectId: number,
 ): string {
   const firstName = clientName.trim().split(/\s+/)[0] || "Olá";
-  return `Olá, ${firstName}! ☀️\n\nO documento *${documentName}* está liberado para assinatura.\n\nAcesse o Portal do Cliente: ${getClientDocumentsUrl(projectId)}\n\nEntre com seu e-mail cadastrado e siga as instruções para assinar.\n\n— Equipe Solo Energia`;
+  return `Olá, ${firstName}! ☀️\n\nO documento *${documentName}* foi enviado para assinatura pela Clicksign. O link de assinatura será enviado diretamente ao cliente pelo WhatsApp cadastrado; confira a conversa privada da Clicksign.\n\nProjeto #${projectId}\n\n— Equipe Solo Energia`;
 }
 
 export function buildClientIntakeInviteText(clientName: string, projectId: number): string {

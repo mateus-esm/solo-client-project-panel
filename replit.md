@@ -207,6 +207,8 @@ Jestor::curlCall($url, "POST", json_encode($data), [
 
 Keep development on the default `sandbox`. Set `CLICKSIGN_ENVIRONMENT=production` only in the production environment after adding the production API key and webhook secret. Keep sandbox credentials available until any sandbox envelopes still in progress are finished; each document stores the environment where its envelope was created.
 
+The current Clicksign plan does not include embedded signing. New client signature requests must use Clicksign's direct WhatsApp notification; do not re-enable the embedded widget unless the plan changes.
+
 ## AI Chat Widget
 
 Floating orange chat button (bottom-right) appears on all authenticated pages. Uses streaming SSE from `POST /api/chat`. The assistant:

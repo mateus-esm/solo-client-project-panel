@@ -2,7 +2,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   cancelHomologacaoEnvelopeDocument,
   getHomologacaoEnvelopeState,
-  getClicksignWidgetEndpoint,
   notifyHomologacaoSignerViaWhatsapp,
 } from "../clicksign";
 
@@ -65,7 +64,7 @@ describe("Clicksign WhatsApp fallback", () => {
     expect((fetchMock.mock.calls[0]?.[1] as RequestInit).method).toBe("POST");
   });
 
-  it("keeps a production envelope on production API and embedded-signing endpoints", async () => {
+  it("keeps a production envelope on the production API", async () => {
     process.env.CLICKSIGN_PRODUCTION_API_KEY = "production-test-key";
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(new Response(JSON.stringify({ data: { attributes: { status: "running" } } })))
@@ -74,7 +73,6 @@ describe("Clicksign WhatsApp fallback", () => {
 
     await getHomologacaoEnvelopeState("env-prod", "doc-prod", "production");
 
-    expect(getClicksignWidgetEndpoint("production")).toBe("https://app.clicksign.com");
     expect(String(fetchMock.mock.calls[0]?.[0])).toBe("https://app.clicksign.com/api/v3/envelopes/env-prod");
     expect((fetchMock.mock.calls[0]?.[1] as RequestInit).headers).toMatchObject({
       Authorization: "production-test-key",

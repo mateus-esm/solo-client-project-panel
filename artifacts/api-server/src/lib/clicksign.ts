@@ -24,12 +24,6 @@ export type SignatureParty = {
   document: string;
 };
 
-export type HomologacaoSignatureDeliveryMode = "portal" | "whatsapp";
-
-export function getClicksignWidgetEndpoint(environment: ClicksignEnvironment) {
-  return getClicksignConfig(environment).widgetEndpoint;
-}
-
 async function callClicksign(
   path: string,
   method: string,
@@ -93,11 +87,8 @@ export async function createHomologacaoEnvelope(input: {
   documentName: string;
   objectPath: string;
   client: SignatureParty;
-  deliveryMode?: HomologacaoSignatureDeliveryMode;
 }) {
   const environment = getClicksignEnvironment();
-  const deliveryMode = input.deliveryMode ?? "portal";
-  const usesWhatsappSigning = deliveryMode === "whatsapp";
   const client = {
     name: requireFullName(input.client.name, "o cliente"),
     email: input.client.email.trim(),
@@ -141,7 +132,7 @@ export async function createHomologacaoEnvelope(input: {
       has_documentation: true,
       refusable: true,
       communicate_events: {
-        signature_request: usesWhatsappSigning ? "whatsapp" : "none",
+        signature_request: "whatsapp",
         document_signed: "whatsapp",
       },
     },
@@ -170,9 +161,7 @@ export async function createHomologacaoEnvelope(input: {
       { action: "agree", role: "sign" },
       {
         action: "provide_evidence",
-        auth: index === 0
-          ? (usesWhatsappSigning ? "whatsapp" : "embedded_signature")
-          : "whatsapp",
+        auth: "whatsapp",
       },
     ]) {
       await callClicksign(`/envelopes/${encodeURIComponent(envelopeId)}/requirements`, "POST", {

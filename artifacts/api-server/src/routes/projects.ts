@@ -18,7 +18,6 @@ import { comprovanteStore } from "../lib/comprovanteStore";
 import { ensureClientIntakeDocuments } from "../lib/client-intake";
 import { autoAdvanceHomologacao } from "../lib/homologacao-workflow";
 import { sendWhatsApp } from "../lib/notifications";
-import { getClicksignWidgetEndpoint } from "../lib/clicksign";
 
 const objectStorage = new ObjectStorageService();
 
@@ -266,39 +265,9 @@ router.get("/documents", requireAuth, async (req, res) => {
   }
 });
 
-router.get("/documents/:id/signature-widget", requireAuth, async (req, res) => {
-  const id = Number.parseInt(String(req.params.id), 10);
-  if (!Number.isInteger(id)) {
-    res.status(400).json({ message: "Documento inválido." });
-    return;
-  }
-  const [document] = await db.select({
-    name: documentsTable.name,
-    signatureStatus: documentsTable.signatureStatus,
-    signatureDeliveryMode: documentsTable.signatureDeliveryMode,
-    signatureReleasedAt: documentsTable.signatureReleasedAt,
-    clicksignSignerId: documentsTable.clicksignSignerId,
-    clicksignEnvironment: documentsTable.clicksignEnvironment,
-  }).from(documentsTable).where(and(
-    eq(documentsTable.id, id),
-    eq(documentsTable.projectId, req.sessionProjectId!),
-  )).limit(1);
-  if (!document || !isHomologacaoSignatureDocumentName(document.name)) {
-    res.status(404).json({ message: "Documento de assinatura não encontrado." });
-    return;
-  }
-  if (
-    document.signatureStatus !== "sent"
-    || document.signatureDeliveryMode === "whatsapp"
-    || !document.signatureReleasedAt
-    || !document.clicksignSignerId
-  ) {
-    res.status(409).json({ message: "Este documento ainda não está disponível para assinatura incorporada." });
-    return;
-  }
-  res.json({
-    signerKey: document.clicksignSignerId,
-    endpoint: getClicksignWidgetEndpoint(document.clicksignEnvironment ?? "sandbox"),
+router.get("/documents/:id/signature-widget", requireAuth, async (_req, res) => {
+  res.status(409).json({
+    message: "A assinatura incorporada não está disponível neste plano. Solicite o link pelo WhatsApp da Clicksign.",
   });
 });
 

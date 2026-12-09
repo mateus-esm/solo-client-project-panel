@@ -23,7 +23,6 @@ import {
 import { format, parseISO } from "date-fns";
 import { ptBR } from "date-fns/locale";
 import { staggerContainer, itemUp, redBullSpring } from "@/lib/animations";
-import { EmbeddedClicksignSignature } from "@/components/embedded-clicksign-signature";
 import { useAuth } from "@/hooks/use-auth";
 
 const ALLOWED_TYPES = ["application/pdf", "image/jpeg", "image/png", "image/jpg"];
@@ -286,16 +285,9 @@ function DocCard({ doc, onUploaded, readOnly }: DocCardProps) {
         </div>
       )}
       {isSignatureDocument && doc.signatureStatus === "sent" && doc.signatureDeliveryMode !== "whatsapp" && (
-        <div className="mt-4 border-t border-border/50 pt-4">
-          {!readOnly && (
-            <>
-              <EmbeddedClicksignSignature documentId={doc.id} onSigned={onUploaded} />
-              <p className="mt-3 text-xs leading-relaxed text-muted-foreground">
-                Se a Clicksign mostrar erro 500, feche e tente abrir novamente. Se persistir,
-                baixe o PDF, assine por fora e use “Reenviar assinado”; o gestor confirmará a cópia.
-              </p>
-            </>
-          )}
+        <div className="mt-4 rounded-xl border border-primary/20 bg-primary/5 p-4 text-sm text-muted-foreground">
+          A assinatura incorporada não está disponível neste plano da Clicksign. Peça ao gestor para
+          reenviar a solicitação pelo WhatsApp; o link seguro será enviado diretamente pela Clicksign.
         </div>
       )}
     </motion.div>

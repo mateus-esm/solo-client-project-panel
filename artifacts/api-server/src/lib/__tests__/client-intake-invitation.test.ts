@@ -229,9 +229,7 @@ describe("client intake invitations", () => {
     );
   });
 
-  it("includes the portal signing link in the manager-triggered client message", () => {
-    vi.stubEnv("PORTAL_URL", "https://solopro.soloenergia.com.br");
-
+  it("directs the client to the Clicksign WhatsApp link", () => {
     const message = buildHomologacaoSignatureInviteText(
       "Mateus Maia",
       "FSA — TESTE",
@@ -239,9 +237,8 @@ describe("client intake invitations", () => {
     );
 
     expect(message).toContain("FSA — TESTE");
-    expect(message).toContain(
-      "https://solopro.soloenergia.com.br/login?next=%2Fdocuments&projectId=39",
-    );
+    expect(message).toContain("enviado para assinatura pela Clicksign");
+    expect(message).toContain("WhatsApp cadastrado");
   });
 
   it("sends the ERP manager to the project review page from the group alert", () => {

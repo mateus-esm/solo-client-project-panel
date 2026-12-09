@@ -696,7 +696,7 @@ function SignatureDocumentRow({
           {canRelease && (
             <Button size="sm" disabled={release.isPending} onClick={() => release.mutate()}>
               {release.isPending ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : null}
-              Liberar e enviar link
+              Enviar link pelo WhatsApp
             </Button>
           )}
           {status === "sent" && document.signatureDeliveryMode !== "whatsapp" && (
@@ -713,7 +713,7 @@ function SignatureDocumentRow({
               }}
             >
               {switchToWhatsapp.isPending ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : null}
-              Usar WhatsApp como alternativa
+              Substituir envio e usar WhatsApp
             </Button>
           )}
           {status === "sent" && document.signatureDeliveryMode === "whatsapp" && (

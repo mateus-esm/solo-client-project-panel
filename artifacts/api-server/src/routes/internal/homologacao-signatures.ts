@@ -111,7 +111,7 @@ router.post("/projects/:projectId/documents/:documentId/release", async (req, re
     const now = new Date();
     await db.update(documentsTable).set({
       signatureStatus: "sent",
-      signatureDeliveryMode: "portal",
+      signatureDeliveryMode: "whatsapp",
       signatureReleasedAt: now,
       signatureOriginalObjectPath: document.signatureOriginalObjectPath ?? document.objectPath,
       signatureResubmissionObjectPath: null,
@@ -121,6 +121,25 @@ router.post("/projects/:projectId/documents/:documentId/release", async (req, re
       clicksignEnvironment: result.environment,
     }).where(eq(documentsTable.id, documentId));
 
+    let clientNoticeSent = true;
+    let clientNoticeError: string | undefined;
+    try {
+      await notifyHomologacaoSignerViaWhatsapp(
+        result.envelopeId,
+        result.clientSignerId,
+        result.environment,
+      );
+    } catch (notificationError) {
+      clientNoticeSent = false;
+      clientNoticeError = notificationError instanceof Error
+        ? notificationError.message
+        : "A Clicksign não confirmou o envio pelo WhatsApp.";
+      req.log.warn(
+        { projectId, documentId, err: notificationError },
+        "Clicksign envelope is active but its direct WhatsApp notice failed",
+      );
+    }
+
     const [clientGroup] = await db.select({ jid: whatsappGroupsTable.jid })
       .from(whatsappGroupsTable)
       .where(and(
@@ -128,24 +147,23 @@ router.post("/projects/:projectId/documents/:documentId/release", async (req, re
         eq(whatsappGroupsTable.kind, "cliente"),
       )).limit(1);
     const message = buildHomologacaoSignatureInviteText(clientName, document.name, projectId);
-    const clientPhone = String(clientData.telefone ?? project.clientPhone ?? "").trim();
-    const target = clientGroup?.jid ?? clientPhone;
-    const notice = target
-      ? await sendText(target, message)
-      : { ok: false as const, error: "Telefone do cliente não cadastrado." };
-    if (!notice.ok) {
+    const groupNotice = clientGroup?.jid
+      ? await sendText(clientGroup.jid, message)
+      : { ok: false as const, error: "Grupo do cliente não cadastrado." };
+    if (!groupNotice.ok) {
       req.log.warn(
-        { projectId, documentId, error: notice.error },
-        "Clicksign envelope is active, but the client signing link could not be sent by WhatsApp",
+        { projectId, documentId, error: groupNotice.error },
+        "Clicksign envelope is active, but the client-group notice could not be sent",
       );
     }
     res.json({
       ok: true,
       signatureStatus: "sent",
       envelopeId: result.envelopeId,
-      groupNoticeSent: Boolean(clientGroup?.jid && notice.ok),
-      clientNoticeSent: notice.ok,
-      ...(notice.ok ? {} : { clientNoticeError: notice.error }),
+      groupNoticeSent: Boolean(clientGroup?.jid && groupNotice.ok),
+      clientNoticeSent,
+      ...(clientNoticeError ? { clientNoticeError } : {}),
+      ...(!groupNotice.ok ? { groupNoticeError: groupNotice.error } : {}),
     });
   } catch (error) {
     await db.update(documentsTable).set({ signatureStatus: document.signatureStatus })
@@ -241,7 +259,6 @@ router.post("/projects/:projectId/documents/:documentId/fallback-whatsapp", asyn
       documentName: document.name,
       objectPath: document.signatureOriginalObjectPath ?? document.objectPath,
       client: { name: clientName, email: clientEmail, phone, document: clientDocument },
-      deliveryMode: "whatsapp",
     });
     await db.update(documentsTable).set({
       signatureStatus: "sent",
