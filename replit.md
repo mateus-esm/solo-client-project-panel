@@ -201,6 +201,11 @@ Jestor::curlCall($url, "POST", json_encode($data), [
 | `AI_INTEGRATIONS_OPENAI_BASE_URL` | Replit AI proxy base URL (provisioned by OpenAI integration) |
 | `AI_INTEGRATIONS_OPENAI_API_KEY` | Replit AI proxy key (provisioned by OpenAI integration) |
 | `SOLO_TEAM_PHONE` | Team WhatsApp phone number for scheduling notifications |
+| `CLICKSIGN_ENVIRONMENT` | `sandbox` (default) or `production`; selects the environment for newly created envelopes |
+| `CLICKSIGN_SANDBOX_API_KEY` / `CLICKSIGN_PRODUCTION_API_KEY` | Clicksign API keys for each environment |
+| `CLICKSIGN_SANDBOX_WEBHOOK_SECRET` / `CLICKSIGN_PRODUCTION_WEBHOOK_SECRET` | HMAC secrets for each environment's signature webhook |
+
+Keep development on the default `sandbox`. Set `CLICKSIGN_ENVIRONMENT=production` only in the production environment after adding the production API key and webhook secret. Keep sandbox credentials available until any sandbox envelopes still in progress are finished; each document stores the environment where its envelope was created.
 
 ## AI Chat Widget
 

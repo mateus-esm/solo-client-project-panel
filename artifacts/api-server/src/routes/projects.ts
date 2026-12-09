@@ -18,6 +18,7 @@ import { comprovanteStore } from "../lib/comprovanteStore";
 import { ensureClientIntakeDocuments } from "../lib/client-intake";
 import { autoAdvanceHomologacao } from "../lib/homologacao-workflow";
 import { sendWhatsApp } from "../lib/notifications";
+import { getClicksignWidgetEndpoint } from "../lib/clicksign";
 
 const objectStorage = new ObjectStorageService();
 
@@ -277,6 +278,7 @@ router.get("/documents/:id/signature-widget", requireAuth, async (req, res) => {
     signatureDeliveryMode: documentsTable.signatureDeliveryMode,
     signatureReleasedAt: documentsTable.signatureReleasedAt,
     clicksignSignerId: documentsTable.clicksignSignerId,
+    clicksignEnvironment: documentsTable.clicksignEnvironment,
   }).from(documentsTable).where(and(
     eq(documentsTable.id, id),
     eq(documentsTable.projectId, req.sessionProjectId!),
@@ -294,7 +296,10 @@ router.get("/documents/:id/signature-widget", requireAuth, async (req, res) => {
     res.status(409).json({ message: "Este documento ainda não está disponível para assinatura incorporada." });
     return;
   }
-  res.json({ signerKey: document.clicksignSignerId, endpoint: "https://sandbox.clicksign.com" });
+  res.json({
+    signerKey: document.clicksignSignerId,
+    endpoint: getClicksignWidgetEndpoint(document.clicksignEnvironment ?? "sandbox"),
+  });
 });
 
 const intakeDataSchema = z.object({

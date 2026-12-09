@@ -146,6 +146,8 @@ export const documentsTable = pgTable("documents", {
   clicksignEnvelopeId: text("clicksign_envelope_id"),
   clicksignDocumentId: text("clicksign_document_id"),
   clicksignSignerId: text("clicksign_signer_id"),
+  /** Keep each envelope tied to its Clicksign account when the active environment changes. */
+  clicksignEnvironment: text("clicksign_environment").$type<"sandbox" | "production">().notNull().default("sandbox"),
   uploadedAt: timestamp("uploaded_at"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 }, (table) => [

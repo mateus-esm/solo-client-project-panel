@@ -118,6 +118,7 @@ router.post("/projects/:projectId/documents/:documentId/release", async (req, re
       clicksignEnvelopeId: result.envelopeId,
       clicksignDocumentId: result.documentId,
       clicksignSignerId: result.clientSignerId,
+      clicksignEnvironment: result.environment,
     }).where(eq(documentsTable.id, documentId));
 
     const [clientGroup] = await db.select({ jid: whatsappGroupsTable.jid })
@@ -204,11 +205,13 @@ router.post("/projects/:projectId/documents/:documentId/fallback-whatsapp", asyn
     const oldState = await getHomologacaoEnvelopeState(
       document.clicksignEnvelopeId,
       document.clicksignDocumentId,
+      document.clicksignEnvironment ?? "sandbox",
     );
     if (oldState.envelopeStatus === "running" && oldState.documentStatus === "running") {
       await cancelHomologacaoEnvelopeDocument(
         document.clicksignEnvelopeId,
         document.clicksignDocumentId,
+        document.clicksignEnvironment ?? "sandbox",
       );
       oldEnvelopeCanceled = true;
     } else if (
@@ -249,11 +252,12 @@ router.post("/projects/:projectId/documents/:documentId/fallback-whatsapp", asyn
       clicksignEnvelopeId: result.envelopeId,
       clicksignDocumentId: result.documentId,
       clicksignSignerId: result.clientSignerId,
+      clicksignEnvironment: result.environment,
     }).where(eq(documentsTable.id, documentId));
     let whatsappNoticeSent = true;
     let whatsappNoticeError: string | undefined;
     try {
-      await notifyHomologacaoSignerViaWhatsapp(result.envelopeId, result.clientSignerId);
+      await notifyHomologacaoSignerViaWhatsapp(result.envelopeId, result.clientSignerId, result.environment);
     } catch (notificationError) {
       whatsappNoticeSent = false;
       whatsappNoticeError = notificationError instanceof Error
@@ -320,6 +324,7 @@ router.post("/projects/:projectId/documents/:documentId/resend-whatsapp", async 
     const state = await getHomologacaoEnvelopeState(
       document.clicksignEnvelopeId,
       document.clicksignDocumentId,
+      document.clicksignEnvironment ?? "sandbox",
     );
     if (state.envelopeStatus !== "running" || state.documentStatus !== "running") {
       res.status(409).json({ message: "A solicitação não está mais ativa na Clicksign." });
@@ -328,6 +333,7 @@ router.post("/projects/:projectId/documents/:documentId/resend-whatsapp", async 
     await notifyHomologacaoSignerViaWhatsapp(
       document.clicksignEnvelopeId,
       document.clicksignSignerId,
+      document.clicksignEnvironment ?? "sandbox",
     );
     res.json({ ok: true, resent: true });
   } catch (error) {

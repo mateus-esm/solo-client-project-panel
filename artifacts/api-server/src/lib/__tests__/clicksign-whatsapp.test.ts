@@ -2,15 +2,22 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   cancelHomologacaoEnvelopeDocument,
   getHomologacaoEnvelopeState,
+  getClicksignWidgetEndpoint,
   notifyHomologacaoSignerViaWhatsapp,
 } from "../clicksign";
 
 const originalApiKey = process.env.CLICKSIGN_SANDBOX_API_KEY;
+const originalProductionApiKey = process.env.CLICKSIGN_PRODUCTION_API_KEY;
+const originalEnvironment = process.env.CLICKSIGN_ENVIRONMENT;
 
 afterEach(() => {
   vi.unstubAllGlobals();
   if (originalApiKey === undefined) delete process.env.CLICKSIGN_SANDBOX_API_KEY;
   else process.env.CLICKSIGN_SANDBOX_API_KEY = originalApiKey;
+  if (originalProductionApiKey === undefined) delete process.env.CLICKSIGN_PRODUCTION_API_KEY;
+  else process.env.CLICKSIGN_PRODUCTION_API_KEY = originalProductionApiKey;
+  if (originalEnvironment === undefined) delete process.env.CLICKSIGN_ENVIRONMENT;
+  else process.env.CLICKSIGN_ENVIRONMENT = originalEnvironment;
 });
 
 describe("Clicksign WhatsApp fallback", () => {
@@ -56,5 +63,21 @@ describe("Clicksign WhatsApp fallback", () => {
       "/envelopes/env-1/signers/signer-1/notifications",
     );
     expect((fetchMock.mock.calls[0]?.[1] as RequestInit).method).toBe("POST");
+  });
+
+  it("keeps a production envelope on production API and embedded-signing endpoints", async () => {
+    process.env.CLICKSIGN_PRODUCTION_API_KEY = "production-test-key";
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ data: { attributes: { status: "running" } } })))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ data: { attributes: { status: "running" } } })));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await getHomologacaoEnvelopeState("env-prod", "doc-prod", "production");
+
+    expect(getClicksignWidgetEndpoint("production")).toBe("https://app.clicksign.com");
+    expect(String(fetchMock.mock.calls[0]?.[0])).toBe("https://app.clicksign.com/api/v3/envelopes/env-prod");
+    expect((fetchMock.mock.calls[0]?.[1] as RequestInit).headers).toMatchObject({
+      Authorization: "production-test-key",
+    });
   });
 });

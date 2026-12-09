@@ -9,6 +9,7 @@ import { downloadSignedDocument } from "../lib/clicksign";
 import { ObjectStorageService } from "../lib/objectStorage";
 import { autoAdvanceHomologacao } from "../lib/homologacao-workflow";
 import { verifyClicksignWebhookSignature } from "../lib/clicksign-webhook";
+import { getClicksignConfig, type ClicksignEnvironment } from "../lib/clicksign-config";
 
 const router: IRouter = Router();
 const objectStorage = new ObjectStorageService();
@@ -35,15 +36,22 @@ function validateWebhookSecret(req: any, res: any): boolean {
 }
 
 router.post("/webhooks/clicksign/signatures", async (req: Request & { rawBody?: Buffer }, res) => {
-  if (!process.env.CLICKSIGN_SANDBOX_WEBHOOK_SECRET) {
-    res.status(503).json({ message: "Webhook sandbox da Clicksign não configurado." });
+  const clicksignEnvironments: ClicksignEnvironment[] = ["sandbox", "production"];
+  const configuredEnvironments = clicksignEnvironments.filter((environment) =>
+    Boolean(getClicksignConfig(environment).webhookSecret),
+  );
+  if (!configuredEnvironments.length) {
+    res.status(503).json({ message: "Webhook da Clicksign não configurado." });
     return;
   }
-  if (!verifyClicksignWebhookSignature(
-    req.rawBody,
-    req.headers["content-hmac"],
-    process.env.CLICKSIGN_SANDBOX_WEBHOOK_SECRET,
-  )) {
+  const verifiedEnvironments = configuredEnvironments.filter((environment) =>
+    verifyClicksignWebhookSignature(
+      req.rawBody,
+      req.headers["content-hmac"],
+      getClicksignConfig(environment).webhookSecret,
+    ),
+  );
+  if (!verifiedEnvironments.length) {
     req.log.warn({
       contentType: req.headers["content-type"] ?? null,
       hasRawBody: Boolean(req.rawBody),
@@ -91,6 +99,11 @@ router.post("/webhooks/clicksign/signatures", async (req: Request & { rawBody?: 
       res.status(202).json({ ok: true, ignored: true });
       return;
     }
+    const documentEnvironment = document.clicksignEnvironment ?? "sandbox";
+    if (!verifiedEnvironments.includes(documentEnvironment)) {
+      res.status(401).json({ message: "O webhook não corresponde ao ambiente da assinatura." });
+      return;
+    }
     if (document.signatureStatus === "signed") {
       res.json({ ok: true, duplicate: true });
       return;
@@ -117,7 +130,11 @@ router.post("/webhooks/clicksign/signatures", async (req: Request & { rawBody?: 
       return;
     }
 
-    const signedPdf = await downloadSignedDocument(document.clicksignEnvelopeId, document.clicksignDocumentId);
+    const signedPdf = await downloadSignedDocument(
+      document.clicksignEnvelopeId,
+      document.clicksignDocumentId,
+      documentEnvironment,
+    );
     const uploadURL = await objectStorage.getObjectEntityUploadURL();
     const signedObjectPath = objectStorage.normalizeObjectEntityPath(uploadURL);
     const uploaded = await fetch(uploadURL, {

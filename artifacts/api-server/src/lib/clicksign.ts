@@ -1,6 +1,11 @@
 import { ObjectStorageService } from "./objectStorage";
+import {
+  getClicksignConfig,
+  getClicksignEnvironment,
+  getClicksignSignedFileUrl,
+  type ClicksignEnvironment,
+} from "./clicksign-config";
 
-const API_ROOT = "https://sandbox.clicksign.com/api/v3";
 const storage = new ObjectStorageService();
 
 type ClicksignResponse = {
@@ -21,17 +26,27 @@ export type SignatureParty = {
 
 export type HomologacaoSignatureDeliveryMode = "portal" | "whatsapp";
 
-function getApiKey(): string {
-  const key = process.env.CLICKSIGN_SANDBOX_API_KEY?.trim();
-  if (!key) throw new Error("CLICKSIGN_SANDBOX_API_KEY não configurada.");
-  return key;
+export function getClicksignWidgetEndpoint(environment: ClicksignEnvironment) {
+  return getClicksignConfig(environment).widgetEndpoint;
 }
 
-async function callClicksign(path: string, method: string, body?: unknown): Promise<ClicksignResponse> {
-  const response = await fetch(`${API_ROOT}${path}`, {
+async function callClicksign(
+  path: string,
+  method: string,
+  body?: unknown,
+  environment: ClicksignEnvironment = getClicksignEnvironment(),
+): Promise<ClicksignResponse> {
+  const config = getClicksignConfig(environment);
+  if (!config.apiKey) {
+    const keyName = environment === "sandbox"
+      ? "CLICKSIGN_SANDBOX_API_KEY"
+      : "CLICKSIGN_PRODUCTION_API_KEY";
+    throw new Error(`${keyName} não configurada.`);
+  }
+  const response = await fetch(`${config.apiRoot}${path}`, {
     method,
     headers: {
-      Authorization: getApiKey(),
+      Authorization: config.apiKey,
       Accept: "application/vnd.api+json",
       "Content-Type": "application/vnd.api+json",
     },
@@ -80,6 +95,7 @@ export async function createHomologacaoEnvelope(input: {
   client: SignatureParty;
   deliveryMode?: HomologacaoSignatureDeliveryMode;
 }) {
+  const environment = getClicksignEnvironment();
   const deliveryMode = input.deliveryMode ?? "portal";
   const usesWhatsappSigning = deliveryMode === "whatsapp";
   const client = {
@@ -98,7 +114,7 @@ export async function createHomologacaoEnvelope(input: {
         auto_close: true,
       },
     },
-  });
+  }, environment);
   const envelopeId = envelope.data?.id;
   if (!envelopeId) throw new Error("A Clicksign não retornou o identificador do envelope.");
 
@@ -111,7 +127,7 @@ export async function createHomologacaoEnvelope(input: {
         metadata: { projectId: input.projectId },
       },
     },
-  });
+  }, environment);
   const documentId = uploaded.data?.id;
   if (!documentId) throw new Error("A Clicksign não retornou o identificador do documento.");
 
@@ -142,7 +158,7 @@ export async function createHomologacaoEnvelope(input: {
   for (const [index, attributes] of parties.entries()) {
     const signer = await callClicksign(`/envelopes/${encodeURIComponent(envelopeId)}/signers`, "POST", {
       data: { type: "signers", attributes },
-    });
+    }, environment);
     const signerId = signer.data?.id;
     if (!signerId) throw new Error("A Clicksign não retornou o identificador do signatário.");
     signerIds.push(signerId);
@@ -168,24 +184,30 @@ export async function createHomologacaoEnvelope(input: {
             signer: { data: { type: "signers", id: signerId } },
           },
         },
-      });
+      }, environment);
     }
   }
 
   await callClicksign(`/envelopes/${encodeURIComponent(envelopeId)}`, "PATCH", {
     data: { id: envelopeId, type: "envelopes", attributes: { status: "running" } },
-  });
+  }, environment);
 
   if (!clientSignerId) throw new Error("A Clicksign não retornou a chave do signatário cliente.");
-  return { envelopeId, documentId, clientSignerId };
+  return { envelopeId, documentId, clientSignerId, environment };
 }
 
-export async function getHomologacaoEnvelopeState(envelopeId: string, documentId: string) {
+export async function getHomologacaoEnvelopeState(
+  envelopeId: string,
+  documentId: string,
+  environment: ClicksignEnvironment = getClicksignEnvironment(),
+) {
   const [envelope, document] = await Promise.all([
-    callClicksign(`/envelopes/${encodeURIComponent(envelopeId)}`, "GET"),
+    callClicksign(`/envelopes/${encodeURIComponent(envelopeId)}`, "GET", undefined, environment),
     callClicksign(
       `/envelopes/${encodeURIComponent(envelopeId)}/documents/${encodeURIComponent(documentId)}`,
       "GET",
+      undefined,
+      environment,
     ),
   ]);
   const envelopeStatus = envelope.data?.attributes?.status;
@@ -196,7 +218,11 @@ export async function getHomologacaoEnvelopeState(envelopeId: string, documentId
   };
 }
 
-export async function cancelHomologacaoEnvelopeDocument(envelopeId: string, documentId: string) {
+export async function cancelHomologacaoEnvelopeDocument(
+  envelopeId: string,
+  documentId: string,
+  environment: ClicksignEnvironment = getClicksignEnvironment(),
+) {
   await callClicksign(
     `/envelopes/${encodeURIComponent(envelopeId)}/documents/${encodeURIComponent(documentId)}`,
     "PATCH",
@@ -207,10 +233,15 @@ export async function cancelHomologacaoEnvelopeDocument(envelopeId: string, docu
         attributes: { status: "canceled" },
       },
     },
+    environment,
   );
 }
 
-export async function notifyHomologacaoSignerViaWhatsapp(envelopeId: string, signerId: string) {
+export async function notifyHomologacaoSignerViaWhatsapp(
+  envelopeId: string,
+  signerId: string,
+  environment: ClicksignEnvironment = getClicksignEnvironment(),
+) {
   await callClicksign(
     `/envelopes/${encodeURIComponent(envelopeId)}/signers/${encodeURIComponent(signerId)}/notifications`,
     "POST",
@@ -220,20 +251,24 @@ export async function notifyHomologacaoSignerViaWhatsapp(envelopeId: string, sig
         attributes: { message: null },
       },
     },
+    environment,
   );
 }
 
-export async function downloadSignedDocument(envelopeId: string, documentId: string): Promise<Buffer> {
+export async function downloadSignedDocument(
+  envelopeId: string,
+  documentId: string,
+  environment: ClicksignEnvironment = getClicksignEnvironment(),
+): Promise<Buffer> {
   const details = await callClicksign(
     `/envelopes/${encodeURIComponent(envelopeId)}/documents/${encodeURIComponent(documentId)}`,
     "GET",
+    undefined,
+    environment,
   );
   const rawUrl = details.data?.links?.files?.signed;
   if (!rawUrl) throw new Error("A Clicksign ainda não disponibilizou o PDF final assinado.");
-  const signedUrl = new URL(rawUrl);
-  if (signedUrl.protocol !== "https:" || signedUrl.hostname !== "clicksign-sandbox-content.s3.amazonaws.com") {
-    throw new Error("A Clicksign retornou um endereço de arquivo fora do domínio sandbox esperado.");
-  }
+  const signedUrl = getClicksignSignedFileUrl(rawUrl, environment);
   const response = await fetch(signedUrl, { signal: AbortSignal.timeout(45_000) });
   if (!response.ok) throw new Error(`Não foi possível baixar o PDF assinado (HTTP ${response.status}).`);
   const bytes = Buffer.from(await response.arrayBuffer());
