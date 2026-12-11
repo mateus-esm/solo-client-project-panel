@@ -37,6 +37,11 @@ async function callClicksign(
       : "CLICKSIGN_PRODUCTION_API_KEY";
     throw new Error(`${keyName} não configurada.`);
   }
+  if (!/^[\x20-\x7E]+$/.test(config.apiKey)) {
+    throw new Error(
+      "A chave de API da Clicksign contém caracteres inválidos. Copie a chave de produção sem máscara ou caracteres extras.",
+    );
+  }
   const response = await fetch(`${config.apiRoot}${path}`, {
     method,
     headers: {

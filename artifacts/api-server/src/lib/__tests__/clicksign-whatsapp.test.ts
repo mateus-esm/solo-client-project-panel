@@ -78,4 +78,14 @@ describe("Clicksign WhatsApp fallback", () => {
       Authorization: "production-test-key",
     });
   });
+
+  it("rejects non-ASCII production API keys before sending a request", async () => {
+    process.env.CLICKSIGN_PRODUCTION_API_KEY = "invalid•key";
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(getHomologacaoEnvelopeState("env-prod", "doc-prod", "production"))
+      .rejects.toThrow("A chave de API da Clicksign contém caracteres inválidos.");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
 });
