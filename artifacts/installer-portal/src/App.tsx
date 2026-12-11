@@ -37,6 +37,7 @@ const FontInjector = () => (
 
 function ProtectedRoute({ component: Component, ...rest }: any) {
   const { isAuthenticated, isLoading } = useInstallerAuth();
+  const [location] = useLocation();
 
   if (isLoading) {
     return (
@@ -47,7 +48,7 @@ function ProtectedRoute({ component: Component, ...rest }: any) {
   }
 
   if (!isAuthenticated) {
-    return <Redirect to="/login" />;
+    return <Redirect to={`/login?next=${encodeURIComponent(location)}`} />;
   }
 
   return <Component {...rest} />;

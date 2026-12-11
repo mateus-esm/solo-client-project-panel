@@ -104,6 +104,7 @@ const PROPOSAL_STATUS_LABELS: Record<NonNullable<ServiceItem["propostaStatus"]>,
   rascunho: "Rascunho",
   enviada: "Enviada",
   aceita: "Aceita",
+  ajuste_data_solicitado: "Mudança de data solicitada",
   recusada: "Recusada",
   assinada: "Assinada",
 };
@@ -723,7 +724,7 @@ export function ServicoFormDialog({
   const sendProposalMutation = useMutation({
     mutationFn: () => {
       if (!service) throw new Error("Salve o serviço antes de enviar a proposta.");
-      return api.post<ServiceItem>(`/internal/services/${service.id}/proposal/send`, {
+      return api.post<ServiceItem & { proposalNotificationSent: boolean }>(`/internal/services/${service.id}/proposal/send`, {
         teamName: proposal.teamName.trim(),
         scope: proposal.scope.trim(),
         agreedValue: Number(proposal.agreedValue),
@@ -734,11 +735,16 @@ export function ServicoFormDialog({
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["internal-services"] });
-      toast({ title: "Proposta enviada", description: "A equipe proposta receberá os termos para análise." });
+      toast({
+        title: "Proposta enviada ao grupo da equipe",
+        description: "O WhatsApp aceitou o envio, e a mensagem inclui o link direto para responder no app.",
+      });
       onOpenChange(false);
     },
-    onError: (err: Error) =>
-      toast({ title: "Erro ao enviar proposta", description: err.message, variant: "destructive" }),
+    onError: (err: Error) => {
+      queryClient.invalidateQueries({ queryKey: ["internal-services"] });
+      toast({ title: "Erro ao enviar proposta", description: err.message, variant: "destructive" });
+    },
   });
 
   const set =
@@ -1117,6 +1123,22 @@ export function ServicoFormDialog({
                     {service.contratoConteudo ?? "Conteúdo do contrato não disponível."}
                   </pre>
                 </div>
+              </div>
+            )}
+            {service?.propostaStatus === "ajuste_data_solicitado" && (
+              <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 text-sm" data-testid="notice-proposal-date-change">
+                <p className="font-medium">A equipe aceitou o serviço, mas pediu alteração de data.</p>
+                <p className="mt-1 text-muted-foreground">
+                  Data prevista: {service.dataExecucao
+                    ? new Date(service.dataExecucao).toLocaleString("pt-BR")
+                    : "não definida"}
+                  {" · "}Nova data solicitada: {service.propostaDataSolicitada
+                    ? new Date(`${service.propostaDataSolicitada}T12:00:00`).toLocaleDateString("pt-BR")
+                    : "não informada"}
+                </p>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  Ajuste a data prevista acima e envie a proposta novamente para a equipe confirmar o novo agendamento.
+                </p>
               </div>
             )}
 

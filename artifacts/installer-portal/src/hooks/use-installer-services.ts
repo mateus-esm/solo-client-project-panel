@@ -127,11 +127,12 @@ export interface Service {
   members?: TeamMember[];
   execution?: WorkSession[];
   propostaEquipe: string | null;
-  propostaStatus: 'rascunho' | 'enviada' | 'aceita' | 'recusada' | 'assinada' | null;
+  propostaStatus: 'rascunho' | 'enviada' | 'aceita' | 'ajuste_data_solicitado' | 'recusada' | 'assinada' | null;
   propostaEscopo: string | null;
   propostaValor: number | null;
   propostaFormaPagamento: string | null;
   propostaCondicoesPagamento: string | null;
+  propostaDataSolicitada: string | null;
   propostaEnviadaEm: string | null;
   propostaRespondidaEm: string | null;
   propostaRespondidaPor: string | null;
@@ -220,12 +221,16 @@ export function useAcceptContract() {
 export function useRespondToServiceProposal() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async ({ id, decision }: { id: number; decision: 'aceitar' | 'recusar' }) => {
+    mutationFn: async ({ id, decision, requestedDate }: {
+      id: number;
+      decision: 'aceitar' | 'recusar' | 'solicitar_mudanca_data';
+      requestedDate?: string;
+    }) => {
       const res = await fetch(`/api/installer/services/${id}/proposal/respond`, {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ decision }),
+        body: JSON.stringify({ decision, ...(requestedDate ? { requestedDate } : {}) }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.message ?? 'Falha ao responder à proposta');

@@ -161,13 +161,15 @@ function ProposalContractCard({ service }: { service: Service }) {
   const [cpf, setCpf] = useState('');
   const [confirmed, setConfirmed] = useState(false);
   const [signError, setSignError] = useState('');
+  const [requestingDateChange, setRequestingDateChange] = useState(false);
+  const [requestedDate, setRequestedDate] = useState('');
   const digitsCpf = cpf.replace(/\D/g, '').slice(0, 11);
   const status = service.propostaStatus;
   const hasProposal = Boolean(
     (status && status !== 'rascunho') || service.propostaEscopo || service.propostaValor != null ||
     service.propostaFormaPagamento || service.propostaCondicoesPagamento
   );
-  const showOfferDetails = status === 'enviada' || status === 'aceita' || status === 'recusada' || status === 'assinada';
+  const showOfferDetails = status === 'enviada' || status === 'aceita' || status === 'ajuste_data_solicitado' || status === 'recusada' || status === 'assinada';
 
   const formatCpf = (value: string | null | undefined) => {
     const digits = (value ?? '').replace(/\D/g, '').slice(0, 11);
@@ -184,6 +186,7 @@ function ProposalContractCard({ service }: { service: Service }) {
   const statusConfig = {
     enviada: { label: 'Aguardando decisão', className: 'bg-chart-3/10 text-chart-3 border-chart-3/30', icon: Clock },
     aceita: { label: 'Proposta aceita', className: 'bg-energy-green/10 text-energy-green border-energy-green/30', icon: CheckCircle2 },
+    ajuste_data_solicitado: { label: 'Mudança de data solicitada', className: 'bg-chart-3/10 text-chart-3 border-chart-3/30', icon: CalendarClock },
     recusada: { label: 'Proposta recusada', className: 'bg-destructive/10 text-destructive border-destructive/30', icon: XCircle },
     assinada: { label: 'Contrato assinado', className: 'bg-energy-green/10 text-energy-green border-energy-green/30', icon: CheckCircle2 },
     rascunho: { label: 'Em preparação', className: 'bg-muted text-muted-foreground border-border', icon: FileText },
@@ -200,19 +203,41 @@ function ProposalContractCard({ service }: { service: Service }) {
       return dateString;
     }
   };
+  const formatScheduledDate = (dateString: string | null) => {
+    if (!dateString) return "Não definida";
+    try {
+      return format(parseISO(dateString), "dd/MM/yyyy 'às' HH:mm", { locale: ptBR });
+    } catch {
+      return dateString;
+    }
+  };
 
   if (!hasProposal) return null;
 
-  const handleDecision = (decision: 'aceitar' | 'recusar') => {
+  const handleDecision = (
+    decision: 'aceitar' | 'recusar' | 'solicitar_mudanca_data',
+    date?: string,
+  ) => {
     respond.mutate(
-      { id: service.id, decision },
+      { id: service.id, decision, requestedDate: date },
       {
-        onSuccess: () => toast({
-          title: decision === 'aceitar' ? 'Proposta aceita' : 'Proposta recusada',
-          description: decision === 'aceitar'
-            ? 'O contrato personalizado está disponível abaixo para assinatura.'
-            : 'Sua decisão foi registrada.',
-        }),
+        onSuccess: (result) => {
+          const title = decision === 'aceitar'
+            ? 'Proposta aceita'
+            : decision === 'recusar'
+              ? 'Proposta recusada'
+              : 'Pedido de nova data enviado';
+          const description = result.managerNotificationSent === false
+            ? 'Sua resposta foi registrada, mas o aviso ao gestor do CRM não foi enviado.'
+            : decision === 'aceitar'
+              ? 'O gestor do CRM foi avisado. O contrato está disponível abaixo para assinatura.'
+              : decision === 'recusar'
+                ? 'Sua decisão foi registrada e o gestor do CRM foi avisado.'
+                : 'Você aceitou os termos e sugeriu outra data. O gestor do CRM foi avisado para ajustar o agendamento.';
+          toast({ title, description });
+          setRequestingDateChange(false);
+          setRequestedDate('');
+        },
         onError: (error: Error) => toast({
           title: 'Não foi possível responder à proposta',
           description: error.message,
@@ -300,7 +325,10 @@ function ProposalContractCard({ service }: { service: Service }) {
         {status === 'enviada' && (
           <div className="space-y-3 border-t border-border/60 pt-4">
             <p className="text-sm text-muted-foreground" data-testid="text-proposal-pending">
-              A proposta foi enviada. Aceite para seguir à assinatura do contrato ou recuse para registrar a decisão da equipe.
+              Confirme se a equipe aceita o serviço na data abaixo, peça uma nova data ou recuse a proposta.
+            </p>
+            <p className="rounded-lg bg-muted/30 px-3 py-2 text-sm" data-testid="text-proposal-scheduled-date">
+              Data prevista: <span className="font-semibold">{formatScheduledDate(service.dataExecucao)}</span>
             </p>
             <div className="flex flex-col gap-2 sm:flex-row">
               <Button
@@ -310,7 +338,17 @@ function ProposalContractCard({ service }: { service: Service }) {
                 onClick={() => handleDecision('aceitar')}
               >
                 {respond.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}
-                Aceitar proposta
+                Aceitar data prevista
+              </Button>
+              <Button
+                data-testid="button-request-proposal-date-change"
+                className="flex-1"
+                variant="outline"
+                disabled={respond.isPending}
+                onClick={() => setRequestingDateChange((open) => !open)}
+              >
+                <CalendarClock className="h-4 w-4" />
+                Pedir nova data
               </Button>
               <Button
                 data-testid="button-decline-proposal"
@@ -323,7 +361,49 @@ function ProposalContractCard({ service }: { service: Service }) {
                 Recusar proposta
               </Button>
             </div>
+            {requestingDateChange && (
+              <div className="space-y-3 rounded-xl border border-border/70 bg-muted/20 p-4" data-testid="form-proposal-date-change">
+                <p className="text-sm text-muted-foreground">
+                  Ao enviar, a equipe aceita os termos da proposta e solicita que o gestor confirme outra data.
+                </p>
+                <div className="space-y-2">
+                  <Label htmlFor="proposal-requested-date">Nova data sugerida</Label>
+                  <Input
+                    id="proposal-requested-date"
+                    data-testid="input-proposal-requested-date"
+                    type="date"
+                    min={new Intl.DateTimeFormat('en-CA', {
+                      timeZone: 'America/Fortaleza',
+                      year: 'numeric',
+                      month: '2-digit',
+                      day: '2-digit',
+                    }).format(new Date())}
+                    value={requestedDate}
+                    onChange={(event) => setRequestedDate(event.target.value)}
+                    required
+                  />
+                </div>
+                <Button
+                  type="button"
+                  className="w-full"
+                  data-testid="button-submit-proposal-date-change"
+                  disabled={!requestedDate || respond.isPending}
+                  onClick={() => handleDecision('solicitar_mudanca_data', requestedDate)}
+                >
+                  {respond.isPending && <Loader2 className="h-4 w-4 animate-spin" />}
+                  Aceitar e pedir esta data
+                </Button>
+              </div>
+            )}
           </div>
+        )}
+        {status === 'ajuste_data_solicitado' && (
+          <p className="rounded-lg border border-chart-3/25 bg-chart-3/5 px-4 py-3 text-sm text-muted-foreground" data-testid="text-proposal-date-change-requested">
+            A equipe aceitou os termos e pediu uma nova data
+            {service.propostaDataSolicitada
+              ? ` (${new Date(`${service.propostaDataSolicitada}T12:00:00`).toLocaleDateString('pt-BR')})`
+              : ''}. O gestor do CRM recebeu o aviso e poderá ajustar o agendamento e enviar a proposta novamente.
+          </p>
         )}
         {status === 'recusada' && (
           <p className="rounded-lg bg-destructive/5 px-4 py-3 text-sm text-muted-foreground" data-testid="text-proposal-declined">

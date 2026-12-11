@@ -9,6 +9,7 @@ import {
   serviceQualityRatingsTable,
   serviceReturnsTable,
   serviceReturnPhotosTable,
+  whatsappSendsTable,
   insertServiceSchema,
   insertServiceFileSchema,
   type ServiceFile,
@@ -23,6 +24,9 @@ import { serviceChecklistKey } from "../../lib/service-checklists";
 import { loadExecution } from "../../lib/execution";
 import { sendServiceProposalSchema } from "../../lib/service-proposal";
 import { installerDefaults, applyProfileGroup } from "../../lib/team-assignment-defaults";
+import { getPortalUrl } from "../../lib/messaging";
+import { isWhatsAppConfigured, sendText } from "../../lib/whatsmiau";
+import { buildTeamServiceProposalMessage } from "../../lib/service-proposal-notifications";
 
 import {
   loadMaterialChain,
@@ -56,6 +60,7 @@ const workflowOwnedFields = {
   propostaValor: true,
   propostaFormaPagamento: true,
   propostaCondicoesPagamento: true,
+  propostaDataSolicitada: true,
   propostaEnviadaEm: true,
   propostaRespondidaEm: true,
   propostaRespondidaPor: true,
@@ -147,12 +152,27 @@ router.post("/services/:id/proposal/send", async (req, res) => {
       return;
     }
     const [team] = await db
-      .select({ id: installerAccountsTable.id })
+      .select({
+        id: installerAccountsTable.id,
+        teamName: installerAccountsTable.teamName,
+        whatsappGroupJid: installerAccountsTable.whatsappGroupJid,
+        whatsappGroupName: installerAccountsTable.whatsappGroupName,
+      })
       .from(installerAccountsTable)
       .where(eq(installerAccountsTable.teamName, parsed.data.teamName))
       .limit(1);
     if (!team) {
       res.status(400).json({ message: "Selecione uma equipe cadastrada." });
+      return;
+    }
+    if (!team.whatsappGroupJid || !team.whatsappGroupJid.endsWith("@g.us")) {
+      res.status(409).json({
+        message: "O grupo de WhatsApp não está vinculado corretamente ao cadastro desta equipe.",
+      });
+      return;
+    }
+    if (!isWhatsAppConfigured()) {
+      res.status(503).json({ message: "O envio pelo WhatsApp não está configurado no servidor." });
       return;
     }
 
@@ -178,6 +198,7 @@ router.post("/services/:id/proposal/send", async (req, res) => {
           propostaValor: parsed.data.agreedValue,
           propostaFormaPagamento: parsed.data.paymentMethod,
           propostaCondicoesPagamento: parsed.data.paymentConditions,
+          propostaDataSolicitada: null,
           propostaEnviadaEm: now,
           propostaRespondidaEm: null,
           propostaRespondidaPor: null,
@@ -199,7 +220,50 @@ router.post("/services/:id/proposal/send", async (req, res) => {
         .returning();
       return result;
     });
-    res.json({ ...updated, files: await db.select().from(serviceFilesTable).where(eq(serviceFilesTable.serviceId, id)) });
+    const message = buildTeamServiceProposalMessage({
+      teamName: team.teamName,
+      serviceId: updated.id,
+      serviceName: updated.name,
+      scheduledAt: updated.dataExecucao,
+      agreedValue: parsed.data.agreedValue,
+      paymentMethod: parsed.data.paymentMethod,
+      paymentConditions: parsed.data.paymentConditions,
+      scope: parsed.data.scope,
+      portalUrl: getPortalUrl(),
+    });
+    const delivery = await sendText(team.whatsappGroupJid, message);
+    try {
+      await db.insert(whatsappSendsTable).values({
+        projectId: updated.projectId,
+        templateCode: "SERVICE-PROPOSAL",
+        targetType: "grupo",
+        targetKind: "instalacao",
+        targetJid: team.whatsappGroupJid,
+        targetLabel: team.whatsappGroupName || team.teamName,
+        body: message,
+        status: delivery.ok ? "enviado" : "falhou",
+        error: delivery.ok ? null : delivery.error,
+        sentBy: "system",
+      });
+    } catch (logError) {
+      req.log.error({ err: logError, serviceId: updated.id }, "Failed to save service proposal WhatsApp log");
+    }
+    if (!delivery.ok) {
+      req.log.error({
+        serviceId: updated.id,
+        teamAccountId: team.id,
+        error: delivery.error,
+      }, "Service proposal was saved but WhatsApp delivery failed");
+      res.status(502).json({
+        message: `A proposta foi salva, mas não chegou ao grupo: ${delivery.error}. Confira o grupo vinculado e tente enviar novamente.`,
+      });
+      return;
+    }
+    res.json({
+      ...updated,
+      files: await db.select().from(serviceFilesTable).where(eq(serviceFilesTable.serviceId, id)),
+      proposalNotificationSent: true,
+    });
   } catch (err) {
     if (err instanceof Error && err.message === "SERVICE_NOT_FOUND") {
       res.status(404).json({ message: "Serviço não encontrado" });

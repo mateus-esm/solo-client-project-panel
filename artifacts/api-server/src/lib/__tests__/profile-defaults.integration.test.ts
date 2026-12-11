@@ -267,4 +267,99 @@ describe.skipIf(process.env.RUN_PROFILE_DEFAULTS_DB_TESTS !== "1")("saved profil
       pixConta: "Changed installer PIX", bankDetails: "Updated synthetic bank",
     });
   }, 30000);
+
+  it("delivers service proposals to the team group and notifies CRM for all decisions", async () => {
+    const installer = await ok("/internal/installers", "POST", {
+      name: "Synthetic proposal installer",
+      teamName: `Proposal team ${suffix}`,
+      email: `proposal-installer-${suffix}@example.test`,
+      password: randomUUID(),
+      ...defaults,
+    });
+    installers.push(installer.id);
+    const project = await ok("/internal/projects", "POST", {
+      clientName: "Synthetic proposal client",
+      clientEmail: `proposal-client-${suffix}@example.test`,
+      systemPower: 0,
+      statusStep: 1,
+      completionPercent: 0,
+    });
+    projects.push(project.id);
+    const installerCookie = `solo_installer_session=${await createInstallerSession(installer.id)}`;
+    const previousPortalUrl = process.env.PORTAL_URL;
+    const previousManagerPhones = process.env.WHATSAPP_ADMIN_PHONES;
+    process.env.PORTAL_URL = "https://portal.example.test";
+    process.env.WHATSAPP_ADMIN_PHONES = "5585999991001:CRM";
+    whatsapp.sendText.mockClear();
+
+    const cases = [
+      { decision: "aceitar", status: "aceita" },
+      { decision: "recusar", status: "recusada" },
+      { decision: "solicitar_mudanca_data", status: "ajuste_data_solicitado", requestedDate: "2026-12-20" },
+    ] as const;
+
+    try {
+      for (const [index, scenario] of cases.entries()) {
+        const service = await ok("/internal/services", "POST", {
+          name: `Synthetic proposal ${index + 1}`,
+          projectId: project.id,
+          equipeExecucao: installer.teamName,
+          dataExecucao: "2026-12-18T13:00:00.000Z",
+        });
+        services.push(service.id);
+
+        const sendResponse = await request(`/internal/services/${service.id}/proposal/send`, "POST", {
+          teamName: installer.teamName,
+          scope: "Executar o serviço conforme o escopo aprovado.",
+          agreedValue: 850,
+          paymentMethod: "PIX",
+          paymentConditions: "Após a conclusão",
+          contractTerms: "A equipe executará o serviço e manterá os registros atualizados.",
+        });
+        const sendResult = await sendResponse.json() as { proposalNotificationSent?: boolean };
+        expect(sendResponse.status, JSON.stringify(sendResult)).toBe(200);
+        expect(sendResult.proposalNotificationSent).toBe(true);
+        expect(whatsapp.sendText).toHaveBeenLastCalledWith(
+          defaults.whatsappGroupJid,
+          expect.stringContaining(`https://portal.example.test/installer/services/${service.id}`),
+        );
+
+        const responseBody = scenario.decision === "solicitar_mudanca_data"
+          ? { decision: scenario.decision, requestedDate: scenario.requestedDate }
+          : { decision: scenario.decision };
+        const decisionResponse = await request(
+          `/installer/services/${service.id}/proposal/respond`,
+          "POST",
+          responseBody,
+          installerCookie,
+        );
+        const decisionResult = await decisionResponse.json() as {
+          propostaStatus?: string;
+          managerNotificationSent?: boolean;
+        };
+        expect(decisionResponse.status, JSON.stringify(decisionResult)).toBe(200);
+        expect(decisionResult.propostaStatus).toBe(scenario.status);
+        expect(decisionResult.managerNotificationSent).toBe(true);
+        expect(whatsapp.sendText).toHaveBeenLastCalledWith(
+          "5585999991001",
+          expect.stringContaining(scenario.status === "ajuste_data_solicitado" ? "20/12/2026" : "Synthetic proposal"),
+        );
+      }
+
+      const saved = await db.select({
+        propostaStatus: servicesTable.propostaStatus,
+        propostaDataSolicitada: servicesTable.propostaDataSolicitada,
+      }).from(servicesTable).where(inArray(servicesTable.id, services));
+      expect(saved).toEqual(expect.arrayContaining([
+        expect.objectContaining({ propostaStatus: "aceita", propostaDataSolicitada: null }),
+        expect.objectContaining({ propostaStatus: "recusada", propostaDataSolicitada: null }),
+        expect.objectContaining({ propostaStatus: "ajuste_data_solicitado", propostaDataSolicitada: "2026-12-20" }),
+      ]));
+    } finally {
+      if (previousPortalUrl === undefined) delete process.env.PORTAL_URL;
+      else process.env.PORTAL_URL = previousPortalUrl;
+      if (previousManagerPhones === undefined) delete process.env.WHATSAPP_ADMIN_PHONES;
+      else process.env.WHATSAPP_ADMIN_PHONES = previousManagerPhones;
+    }
+  }, 30000);
 });

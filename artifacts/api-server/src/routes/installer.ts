@@ -9,6 +9,7 @@ import {
   serviceWorkSessionsTable,
   serviceDailyReportsTable,
   serviceReturnsTable,
+  whatsappSendsTable,
   contractTemplatesTable,
   projectsTable,
   type ServiceFile,
@@ -54,6 +55,12 @@ import {
 } from "../lib/service-materials";
 import { EXECUTION_TEMPLATE_CODES } from "../lib/execution-templates";
 import { installerDefaults, applyProfileGroup } from "../lib/team-assignment-defaults";
+import { getPortalUrl } from "../lib/messaging";
+import { sendText } from "../lib/whatsmiau";
+import {
+  buildServiceProposalDecisionMessage,
+  parseCrmManagerRecipients,
+} from "../lib/service-proposal-notifications";
 import {
   hashPassword,
   verifyPassword,
@@ -110,7 +117,7 @@ function toInstallerService(row: ServiceRow) {
     pixConta: _pixConta,
     ...safe
   } = row;
-  const proposalUnassigned = ["enviada", "aceita", "recusada"].includes(row.propostaStatus);
+  const proposalUnassigned = ["enviada", "aceita", "ajuste_data_solicitado", "recusada"].includes(row.propostaStatus);
   return {
     ...safe,
     valorFechado: proposalUnassigned ? null : row.valorFechado,
@@ -129,7 +136,7 @@ function installerServiceViewCondition(teamName: string, accountId: number) {
     ),
     and(
       eq(servicesTable.propostaEquipeContaId, accountId),
-      inArray(servicesTable.propostaStatus, ["enviada", "aceita", "recusada", "assinada"]),
+      inArray(servicesTable.propostaStatus, ["enviada", "aceita", "ajuste_data_solicitado", "recusada", "assinada"]),
     ),
   );
 }
@@ -265,7 +272,7 @@ router.get("/installer/services", requireInstaller, async (req: InstallerRequest
           ),
           and(
             eq(servicesTable.propostaEquipeContaId, req.installer!.id),
-            inArray(servicesTable.propostaStatus, ["enviada", "aceita", "recusada", "assinada"]),
+            inArray(servicesTable.propostaStatus, ["enviada", "aceita", "ajuste_data_solicitado", "recusada", "assinada"]),
           ),
         ),
       )
@@ -593,7 +600,26 @@ router.post(
 // ─── Proposal, contract generation, and in-app signature ──────────────────────
 
 const proposalDecisionSchema = z.object({
-  decision: z.enum(["aceitar", "recusar"]),
+  decision: z.enum(["aceitar", "recusar", "solicitar_mudanca_data"]),
+  requestedDate: z.string().optional(),
+}).superRefine((value, context) => {
+  if (value.decision !== "solicitar_mudanca_data") return;
+  if (!value.requestedDate || !/^\d{4}-\d{2}-\d{2}$/.test(value.requestedDate)) {
+    context.addIssue({
+      code: "custom",
+      path: ["requestedDate"],
+      message: "Informe a nova data sugerida.",
+    });
+    return;
+  }
+  const parsed = new Date(`${value.requestedDate}T00:00:00.000Z`);
+  if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== value.requestedDate) {
+    context.addIssue({
+      code: "custom",
+      path: ["requestedDate"],
+      message: "A data sugerida é inválida.",
+    });
+  }
 });
 
 router.post("/installer/services/:id/proposal/respond", requireInstaller, async (req: InstallerRequest, res) => {
@@ -620,14 +646,24 @@ router.post("/installer/services/:id/proposal/respond", requireInstaller, async 
         .limit(1);
       if (!service) throw new Error("PROPOSAL_NOT_FOUND");
       if (service.propostaStatus !== "enviada") throw new Error("PROPOSAL_NOT_PENDING");
+      if (parsed.data.decision === "solicitar_mudanca_data") {
+        const requestedDate = parsed.data.requestedDate!;
+        if (requestedDate < spDateString(new Date())) throw new Error("REQUESTED_DATE_IN_PAST");
+        const scheduledDate = service.dataExecucao ? spDateString(service.dataExecucao) : null;
+        if (requestedDate === scheduledDate) throw new Error("REQUESTED_DATE_UNCHANGED");
+      }
       const version = (service.contratoVersao ?? 0) + 1;
       const templateCode = contractTemplateCodeForService(service.tipoServico);
-      const [template] = await tx
-        .select()
-        .from(contractTemplatesTable)
-        .where(eq(contractTemplatesTable.code, templateCode))
-        .limit(1);
-      if (!template) throw new Error("CONTRACT_TEMPLATE_NOT_FOUND");
+      let template: typeof contractTemplatesTable.$inferSelect | undefined;
+      if (parsed.data.decision === "aceitar") {
+        const [foundTemplate] = await tx
+          .select()
+          .from(contractTemplatesTable)
+          .where(eq(contractTemplatesTable.code, templateCode))
+          .limit(1);
+        if (!foundTemplate) throw new Error("CONTRACT_TEMPLATE_NOT_FOUND");
+        template = foundTemplate;
+      }
       const [project] = service.projectId == null ? [] : await tx
         .select({ id: projectsTable.id, clientName: projectsTable.clientName })
         .from(projectsTable)
@@ -642,8 +678,8 @@ router.post("/installer/services/:id/proposal/respond", requireInstaller, async 
           contractContent = buildServiceContract(
             service,
             version,
-            template,
-            template.version,
+            template!,
+            template!.version,
             projectSummary,
           );
         } catch (error) {
@@ -656,17 +692,27 @@ router.post("/installer/services/:id/proposal/respond", requireInstaller, async 
           parsed.data.decision === "aceitar"
             ? {
                 propostaStatus: "aceita",
+                propostaDataSolicitada: null,
                 propostaRespondidaEm: now,
                 propostaRespondidaPor: req.installer!.name,
                 contratoStatus: "enviado",
                 contratoVersao: version,
                 contratoConteudo: contractContent,
-                contratoTemplateCode: template.code,
-                contratoTemplateVersao: template.version,
+                contratoTemplateCode: template!.code,
+                contratoTemplateVersao: template!.version,
                 updatedAt: now,
               }
-            : {
+            : parsed.data.decision === "recusar"
+              ? {
                 propostaStatus: "recusada",
+                propostaDataSolicitada: null,
+                propostaRespondidaEm: now,
+                propostaRespondidaPor: req.installer!.name,
+                updatedAt: now,
+              }
+              : {
+                propostaStatus: "ajuste_data_solicitado",
+                propostaDataSolicitada: parsed.data.requestedDate!,
                 propostaRespondidaEm: now,
                 propostaRespondidaPor: req.installer!.name,
                 updatedAt: now,
@@ -676,7 +722,48 @@ router.post("/installer/services/:id/proposal/respond", requireInstaller, async 
         .returning();
       return result;
     });
-    res.json(toInstallerService(updated));
+    const recipients = parseCrmManagerRecipients(process.env.WHATSAPP_ADMIN_PHONES);
+    const notificationText = buildServiceProposalDecisionMessage({
+      serviceId: updated.id,
+      serviceName: updated.name,
+      teamName: updated.propostaEquipe ?? req.installer!.teamName,
+      decision: updated.propostaStatus as "aceita" | "recusada" | "ajuste_data_solicitado",
+      scheduledAt: updated.dataExecucao,
+      requestedDate: updated.propostaDataSolicitada,
+      portalUrl: getPortalUrl(),
+    });
+    const managerNoticeResults = await Promise.all(recipients.map(async (recipient) => {
+      const delivery = await sendText(recipient.phone, notificationText);
+      try {
+        await db.insert(whatsappSendsTable).values({
+          projectId: updated.projectId,
+          templateCode: "SERVICE-PROPOSAL-RESPONSE",
+          targetType: "privado",
+          targetKind: "instalacao",
+          targetJid: recipient.phone,
+          targetLabel: recipient.name,
+          body: notificationText,
+          status: delivery.ok ? "enviado" : "falhou",
+          error: delivery.ok ? null : delivery.error,
+          sentBy: "system",
+        });
+      } catch (logError) {
+        req.log.error({ err: logError, serviceId: updated.id }, "Failed to save service proposal response WhatsApp log");
+      }
+      if (!delivery.ok) {
+        req.log.error({
+          serviceId: updated.id,
+          manager: recipient.name,
+          error: delivery.error,
+        }, "Could not notify CRM manager about service proposal response");
+      }
+      return delivery.ok;
+    }));
+    const managerNotificationSent = managerNoticeResults.some(Boolean);
+    if (!recipients.length) {
+      req.log.warn({ serviceId: updated.id }, "WHATSAPP_ADMIN_PHONES has no valid CRM manager recipients");
+    }
+    res.json({ ...toInstallerService(updated), managerNotificationSent });
   } catch (err) {
     if (err instanceof Error && err.message === "PROPOSAL_NOT_FOUND") {
       res.status(404).json({ message: "Proposta não encontrada" });
@@ -684,6 +771,14 @@ router.post("/installer/services/:id/proposal/respond", requireInstaller, async 
     }
     if (err instanceof Error && err.message === "PROPOSAL_NOT_PENDING") {
       res.status(409).json({ message: "Esta proposta não está aguardando resposta" });
+      return;
+    }
+    if (err instanceof Error && err.message === "REQUESTED_DATE_IN_PAST") {
+      res.status(400).json({ message: "A nova data sugerida precisa ser hoje ou uma data futura." });
+      return;
+    }
+    if (err instanceof Error && err.message === "REQUESTED_DATE_UNCHANGED") {
+      res.status(400).json({ message: "Escolha uma data diferente da data prevista atual." });
       return;
     }
     if (err instanceof Error && err.message === "CONTRACT_TEMPLATE_NOT_FOUND") {

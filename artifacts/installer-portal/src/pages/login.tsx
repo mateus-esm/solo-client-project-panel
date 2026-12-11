@@ -31,6 +31,10 @@ type LoginFormValues = z.infer<typeof loginSchema>;
 
 export default function Login() {
   const [, setLocation] = useLocation();
+  const requestedNext = new URLSearchParams(window.location.search).get('next');
+  const returnPath = requestedNext && /^\/services\/\d+$/.test(requestedNext)
+    ? requestedNext
+    : '/services';
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const { isAuthenticated, isLoading: authLoading } = useInstallerAuth();
@@ -58,7 +62,7 @@ export default function Login() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['installer', 'auth'] });
-      setLocation('/services');
+      setLocation(returnPath);
     },
     onError: (error) => {
       toast({
@@ -71,7 +75,7 @@ export default function Login() {
 
   if (authLoading) return null;
   if (isAuthenticated) {
-    setLocation('/services');
+    setLocation(returnPath);
     return null;
   }
 
@@ -96,7 +100,7 @@ export default function Login() {
         return;
       }
       await queryClient.invalidateQueries({ queryKey: ['installer', 'auth'] });
-      setLocation('/services');
+      setLocation(returnPath);
     } catch {
       toast({
         title: 'Erro de conexão',

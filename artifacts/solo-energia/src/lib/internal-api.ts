@@ -591,11 +591,12 @@ export interface ServiceItem {
   contratoAceitoPor: string | null;
   propostaEquipe: string | null;
   propostaEquipeContaId: number | null;
-  propostaStatus: "rascunho" | "enviada" | "aceita" | "recusada" | "assinada" | null;
+  propostaStatus: "rascunho" | "enviada" | "aceita" | "ajuste_data_solicitado" | "recusada" | "assinada" | null;
   propostaEscopo: string | null;
   propostaValor: number | null;
   propostaFormaPagamento: string | null;
   propostaCondicoesPagamento: string | null;
+  propostaDataSolicitada: string | null;
   propostaEnviadaEm: string | null;
   propostaRespondidaEm: string | null;
   propostaRespondidaPor: string | null;

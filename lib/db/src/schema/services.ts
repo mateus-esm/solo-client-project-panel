@@ -1,4 +1,4 @@
-import { pgTable, serial, integer, text, real, boolean, timestamp, jsonb } from "drizzle-orm/pg-core";
+import { pgTable, serial, integer, text, real, boolean, timestamp, jsonb, date } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod/v4";
 
@@ -42,6 +42,7 @@ export const servicesTable = pgTable("services", {
   propostaValor: real("proposta_valor"),
   propostaFormaPagamento: text("proposta_forma_pagamento"),
   propostaCondicoesPagamento: text("proposta_condicoes_pagamento"),
+  propostaDataSolicitada: date("proposta_data_solicitada", { mode: "string" }),
   propostaEnviadaEm: timestamp("proposta_enviada_em"),
   propostaRespondidaEm: timestamp("proposta_respondida_em"),
   propostaRespondidaPor: text("proposta_respondida_por"),
