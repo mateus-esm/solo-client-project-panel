@@ -19,3 +19,12 @@ export function verifyClicksignWebhookSignature(
   const actual = Buffer.from(received, "hex");
   return actual.length === expected.length && timingSafeEqual(actual, expected);
 }
+
+export function normalizeClicksignEventName(eventName: string): string {
+  return eventName
+    .replace(/^event::/i, "")
+    .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "");
+}

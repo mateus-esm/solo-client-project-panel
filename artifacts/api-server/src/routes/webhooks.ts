@@ -8,7 +8,10 @@ import { sendWhatsApp, sendEmail, buildPhaseNotification } from "../lib/notifica
 import { downloadSignedDocument } from "../lib/clicksign";
 import { ObjectStorageService } from "../lib/objectStorage";
 import { autoAdvanceHomologacao } from "../lib/homologacao-workflow";
-import { verifyClicksignWebhookSignature } from "../lib/clicksign-webhook";
+import {
+  normalizeClicksignEventName,
+  verifyClicksignWebhookSignature,
+} from "../lib/clicksign-webhook";
 import { getClicksignConfig, type ClicksignEnvironment } from "../lib/clicksign-config";
 
 const router: IRouter = Router();
@@ -77,7 +80,9 @@ router.post("/webhooks/clicksign/signatures", async (req: Request & { rawBody?: 
       envelope?: { key?: string; id?: string };
     };
   };
-  const eventName = String(payload.event?.name ?? req.headers.event ?? "").toLowerCase();
+  const eventName = normalizeClicksignEventName(
+    String(payload.event?.name ?? req.headers.event ?? ""),
+  );
   const clicksignDocumentId = payload.document?.id ?? payload.document?.key ?? payload.event?.data?.document?.key;
   const envelopeId = payload.document?.envelope?.key
     ?? payload.document?.envelope?.id
