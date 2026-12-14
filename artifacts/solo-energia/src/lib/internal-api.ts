@@ -742,6 +742,54 @@ export interface Plant {
   plantaCriadaNoSoloApp: boolean;
   driveUrl: string | null;
   observacoes: string | null;
+  // Sprint 9 — envio ao Solo App (a senha Enel nunca vem; só enelPasswordSet)
+  soloappPlantId: string | null;
+  enelInstallationNumber: string | null;
+  enelLogin: string | null;
+  enelPasswordSet: boolean;
+  soloappSyncedAt: string | null;
+  soloappSyncError: string | null;
+}
+
+export type MatchStatus = "sugerido" | "confirmado" | "sem_cliente" | "ignorado";
+
+export interface ProviderPlantMatch {
+  id: number;
+  provider: string;
+  providerPlantId: string;
+  providerName: string | null;
+  kwp: number | null;
+  city: string | null;
+  lastDataAt: string | null;
+  soloappLinkedClientId: string | null;
+  suggestedPlantId: number | null;
+  suggestionScore: number | null;
+  suggestionReason: string | null;
+  status: MatchStatus;
+  plantId: number | null;
+}
+
+export interface MigracaoPlant {
+  plant: Plant;
+  client: Client;
+  inverters: number;
+  bloqueantes: string[];
+  pendentes: string[];
+}
+
+export interface MigracaoData {
+  matches: ProviderPlantMatch[];
+  plants: MigracaoPlant[];
+}
+
+export interface SoloAppImportResult {
+  clientId: string;
+  clientCreated: boolean;
+  plantId: string;
+  inverterIds: string[];
+  faturapi: "connected" | "already_connected" | "skipped" | "error";
+  faturapiError?: string;
+  backfill: Record<string, "queued" | "unsupported">;
 }
 
 export interface ClientDetail {

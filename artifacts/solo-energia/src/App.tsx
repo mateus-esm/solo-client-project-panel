@@ -28,6 +28,7 @@ import Clientes from "@/pages/interno/clientes";
 import ClienteDetalhe from "@/pages/interno/cliente-detalhe";
 import Estoque from "@/pages/interno/estoque";
 import Usinas from "@/pages/interno/usinas";
+import Migracao from "@/pages/interno/migracao";
 import Fornecedores from "@/pages/interno/fornecedores";
 import FinanceiroGeral from "@/pages/interno/financeiro";
 import Templates from "@/pages/interno/templates";
@@ -189,6 +190,9 @@ function Router() {
       </Route>
       <Route path="/interno/concessionarias">
         {() => <AdminGuard><Concessionarias /></AdminGuard>}
+      </Route>
+      <Route path="/interno/migracao">
+        {() => <AdminGuard><Migracao /></AdminGuard>}
       </Route>
       <Route path="/interno/estoque">
         {() => <AdminGuard><Estoque /></AdminGuard>}

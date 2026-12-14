@@ -5,6 +5,7 @@ import { Sun, Search, ExternalLink, MonitorOff } from "lucide-react";
 import { InternalLayout } from "@/components/internal-layout";
 import { Input } from "@/components/ui/input";
 import { api, type Plant } from "@/lib/internal-api";
+import { SendToSoloAppButton } from "@/components/send-to-soloapp";
 
 export default function UsinasPage() {
   const [q, setQ] = useState("");
@@ -80,6 +81,7 @@ export default function UsinasPage() {
                   <th className="px-4 py-3 font-medium">Módulos</th>
                   <th className="px-4 py-3 font-medium">Inversor</th>
                   <th className="px-4 py-3 font-medium">Monitoramento</th>
+                  <th className="px-4 py-3 font-medium">Solo App</th>
                 </tr>
               </thead>
               <tbody>
@@ -125,6 +127,17 @@ export default function UsinasPage() {
                         </a>
                       ) : (
                         <span className="text-xs text-muted-foreground">—</span>
+                      )}
+                    </td>
+                    <td className="px-4 py-3 whitespace-nowrap">
+                      {p.clientId ? (
+                        <div className="flex items-center gap-2">
+                          {p.soloappSyncedAt && <span className="text-xs text-muted-foreground">enviado</span>}
+                          {/* O servidor responde o que falta (CPF, e-mail, inversor confirmado na Migração). */}
+                          <SendToSoloAppButton plantId={p.id} />
+                        </div>
+                      ) : (
+                        <span className="text-xs text-muted-foreground">sem cliente</span>
                       )}
                     </td>
                   </tr>
