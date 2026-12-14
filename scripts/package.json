@@ -7,7 +7,8 @@
     "hello": "tsx ./src/hello.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "import:jestor": "tsx ./src/import-jestor.ts",
-    "backfill:sprint1": "tsx ./src/backfill-sprint1.ts"
+    "backfill:sprint1": "tsx ./src/backfill-sprint1.ts",
+    "import:jestor-usinas": "tsx ./src/import-jestor-usinas.ts"
   },
   "devDependencies": {
     "@types/node": "catalog:",
