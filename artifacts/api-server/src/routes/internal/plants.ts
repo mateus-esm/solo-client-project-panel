@@ -3,7 +3,9 @@
  * GET   /internal/plants                      — lista
  * GET   /internal/plants/by-project/:projectId — usina do projeto (null se não houver)
  * POST  /internal/plants                      — cria
- * PATCH /internal/plants/:id                  — atualiza
+ * PATCH /internal/plants/:id                  — atualiza (credenciais Enel: só por /plants/:id/enel)
+ *
+ * Toda resposta passa por publicPlant: a senha Enel cifrada nunca sai da API.
  */
 import { Router, type IRouter, type RequestHandler } from "express";
 import multer from "multer";
@@ -15,6 +17,7 @@ import { autoAdvanceHomologacao } from "../../lib/homologacao-workflow";
 import { ObjectStorageService } from "../../lib/objectStorage";
 import { matchConcessionaria } from "../../lib/concessionarias";
 import { fillConcessionariaTrackingLink } from "../../lib/concessionaria-sync";
+import { publicPlant } from "../../lib/enel-credentials";
 
 const router: IRouter = Router();
 const objectStorage = new ObjectStorageService();
@@ -106,7 +109,7 @@ async function resolveConcessionariaId(input: {
 router.get("/plants", async (req, res) => {
   try {
     const rows = await db.select().from(plantsTable).orderBy(asc(plantsTable.id));
-    res.json(rows);
+    res.json(rows.map(publicPlant));
   } catch (err) {
     req.log.error({ err }, "Failed to list plants");
     res.status(500).json({ message: "Internal server error" });
@@ -117,7 +120,7 @@ router.get("/plants/by-project/:projectId", async (req, res) => {
   try {
     const projectId = parseInt(req.params.projectId, 10);
     const [plant] = await db.select().from(plantsTable).where(eq(plantsTable.projectId, projectId));
-    res.json(plant ?? null);
+    res.json(plant ? publicPlant(plant) : null);
   } catch (err) {
     req.log.error({ err }, "Failed to get plant by project");
     res.status(500).json({ message: "Internal server error" });
@@ -158,7 +161,7 @@ router.post("/plants", async (req, res) => {
       await autoAdvanceHomologacao(plant.projectId);
       await fillConcessionariaTrackingLink(plant.projectId);
     }
-    res.status(201).json(plant);
+    res.status(201).json(publicPlant(plant));
   } catch (err) {
     req.log.error({ err }, "Failed to create plant");
     res.status(500).json({ message: "Internal server error" });
@@ -204,7 +207,7 @@ router.patch("/plants/:id", async (req, res) => {
       await autoAdvanceHomologacao(plant.projectId);
       await fillConcessionariaTrackingLink(plant.projectId);
     }
-    res.json(plant);
+    res.json(publicPlant(plant));
   } catch (err) {
     req.log.error({ err }, "Failed to update plant");
     res.status(500).json({ message: "Internal server error" });
