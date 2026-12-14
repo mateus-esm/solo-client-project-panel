@@ -1,0 +1,16 @@
+uploads = []
+generated = []
+
+[[outputs]]
+id = "1lZ0T0RQ_rUnd0_dsU7s9"
+uri = "file://tmp/clientes-projetos-fichas-usinas.csv"
+type = "table"
+title = "Clientes, projetos e fichas das usinas"
+description = "Exportação da base de produção em CSV compatível com Excel. Credenciais de monitoramento foram excluídas e credenciais encontradas em observações foram removidas."
+logical_id = "1dcea38b-de6d-418a-9e7a-fdfaeeb53a01"
+content_hash = "sha256:0dfb48ecd84079df860946e72f9ae8ffbd8846c32b078c0d4926548c8b3a1078"
+size = 59441
+mtime_ms = 1797207995015
+storage_uri = "gcs://replit-rams-assets-riker/rams/assets/repl:0f813e77-3367-4b96-bf19-57a38912a2f3/1dcea38b-de6d-418a-9e7a-fdfaeeb53a01/e10db05e-5310-4d61-a07a-907447628e7f"
+storage_version_token = "1797208005977608"
+content_type = "text/csv"
