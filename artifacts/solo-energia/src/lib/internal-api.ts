@@ -787,7 +787,7 @@ export interface SoloAppImportResult {
   clientCreated: boolean;
   plantId: string;
   inverterIds: string[];
-  faturapi: "connected" | "already_connected" | "skipped" | "error";
+  faturapi: "connected" | "credentials_updated" | "already_connected" | "skipped" | "error";
   faturapiError?: string;
   backfill: Record<string, "queued" | "unsupported">;
 }

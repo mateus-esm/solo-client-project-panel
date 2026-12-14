@@ -18,7 +18,7 @@ export type PayloadInput = {
 };
 
 export type ImportPayload = {
-  source: { proClientId: string; proPlantId: string };
+  source: { proClientId: number; proPlantId: number };
   client: { name: string; cpfCnpj: string; email: string; phone?: string; address?: string; soloappId?: string };
   plant: { name: string; installedPowerKw?: number; address?: string; city?: string; state?: string; activatedAt?: string };
   inverters: { provider: string; providerId: string; providerPlantId: string; providerPlantName?: string; nominalPowerKw?: number }[];
@@ -51,7 +51,7 @@ export function buildImportPayload(input: PayloadInput): ImportPayload {
   const doc = digits(client.cpfCnpj);
 
   const payload: ImportPayload = {
-    source: { proClientId: String(client.id), proPlantId: String(plant.id) },
+    source: { proClientId: client.id, proPlantId: plant.id },
     client: compact({ name: client.name.trim(), cpfCnpj: doc, email: cleanEmail(client.email), phone: client.phone ?? undefined, address: client.address ?? undefined, soloappId: client.soloappId ?? undefined }),
     plant: compact({
       name: plant.name?.trim() || client.name.trim(),

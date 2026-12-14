@@ -62,7 +62,8 @@ export function planMatchUpserts(
 
 export function sendOutcome(result: ImportResult, current: { clientSoloappId: string | null }) {
   const client: { soloappId?: string } = current.clientSoloappId ? {} : { soloappId: result.clientId };
-  const faturapiOk = result.faturapi === "connected" || result.faturapi === "already_connected";
+  // Só apaga quando o Solo App usou ESTA senha. "already_connected" = havia conexão saudável e a senha não foi usada.
+  const faturapiOk = result.faturapi === "connected" || result.faturapi === "credentials_updated";
   const plant: Record<string, unknown> = {
     soloappPlantId: result.plantId,
     plantaCriadaNoSoloApp: true,

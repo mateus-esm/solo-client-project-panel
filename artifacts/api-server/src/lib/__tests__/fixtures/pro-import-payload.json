@@ -1,0 +1,7 @@
+{
+  "source": { "proClientId": 7, "proPlantId": 3 },
+  "client": { "name": "Egilson Barroso", "cpfCnpj": "12345678909", "email": "egilson@mail.com", "phone": "85999990000" },
+  "plant": { "name": "Egilson Barroso - 8.7 kWp", "installedPowerKw": 8.7, "city": "Fortaleza", "state": "CE", "activatedAt": "2024-02-17" },
+  "inverters": [{ "provider": "solplanet", "providerId": "998", "providerPlantId": "998", "providerPlantName": "Egilson", "nominalPowerKw": 6 }],
+  "consumerUnit": { "installationNumber": "123456", "accountHolder": "Egilson Barroso", "distributor": "Enel CE" }
+}

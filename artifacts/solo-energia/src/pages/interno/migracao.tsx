@@ -33,7 +33,37 @@ export default function MigracaoPage() {
   });
 
   const pendentesDecisao = (data?.matches ?? []).filter((m) => m.status === "sugerido").length;
-  const prontas = (data?.plants ?? []).filter((p) => p.inverters > 0 && !p.bloqueantes.length && !p.plant.soloappPlantId).length;
+  const prontasList = (data?.plants ?? []).filter((p) => p.inverters > 0 && !p.bloqueantes.length && !p.plant.soloappPlantId);
+  const prontas = prontasList.length;
+  const [progresso, setProgresso] = useState<string | null>(null);
+
+  // Lote: uma usina por vez, ~2,5 s entre envios (limite do Solo App: 30/min). Falha numa não para o resto.
+  const lote = useMutation({
+    mutationFn: async () => {
+      const falhas: string[] = [];
+      for (const [i, p] of prontasList.entries()) {
+        setProgresso(`${i + 1}/${prontasList.length} · ${p.client.name}`);
+        try {
+          await api.post("/internal/migracao/enviar", { plantId: p.plant.id });
+        } catch (e) {
+          falhas.push(`${p.client.name}: ${e instanceof Error ? e.message : "erro"}`);
+        }
+        if (i < prontasList.length - 1) await new Promise((r) => setTimeout(r, 2500));
+      }
+      return { total: prontasList.length, falhas };
+    },
+    onSuccess: ({ total, falhas }) => {
+      toast({
+        title: `${total - falhas.length} de ${total} enviadas`,
+        description: falhas.length ? falhas.slice(0, 5).join(" · ") : undefined,
+        variant: falhas.length ? "destructive" : undefined,
+      });
+    },
+    onSettled: () => {
+      setProgresso(null);
+      qc.invalidateQueries({ queryKey: ["migracao"] });
+    },
+  });
 
   return (
     <InternalLayout>
@@ -46,10 +76,15 @@ export default function MigracaoPage() {
             {data?.matches.length ?? 0} usinas nas contas · {pendentesDecisao} para decidir · {prontas} prontas para enviar
           </p>
         </div>
+        <div className="flex gap-2">
+        <Button variant="outline" onClick={() => lote.mutate()} disabled={!prontas || lote.isPending}>
+          {lote.isPending ? `Enviando ${progresso ?? ""}` : `Enviar prontas (${prontas})`}
+        </Button>
         <Button onClick={() => inventario.mutate()} disabled={inventario.isPending}>
           <RefreshCw className={`w-4 h-4 mr-2 ${inventario.isPending ? "animate-spin" : ""}`} />
           {inventario.isPending ? "Lendo contas…" : "Atualizar inventário"}
         </Button>
+        </div>
       </div>
 
       {isLoading ? (

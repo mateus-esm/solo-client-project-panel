@@ -160,7 +160,8 @@ router.post("/migracao/enviar", async (req, res) => {
     const matches = await db
       .select()
       .from(providerPlantMatchesTable)
-      .where(and(eq(providerPlantMatchesTable.plantId, plantId), eq(providerPlantMatchesTable.status, "confirmado")));
+      .where(and(eq(providerPlantMatchesTable.plantId, plantId), eq(providerPlantMatchesTable.status, "confirmado")))
+      .orderBy(asc(providerPlantMatchesTable.id)); // ordem estável entre reenvios
     const input = toPayloadInput(row.plant, row.client, matches);
     const { bloqueantes } = pendencias(input);
     if (bloqueantes.length) {

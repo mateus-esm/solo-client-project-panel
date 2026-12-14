@@ -1,4 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { encryptSecret, decryptSecret, publicPlant } from "../enel-credentials";
 import { pendencias, buildImportPayload, type PayloadInput } from "../soloapp-payload";
 import { createSoloAppClient, SoloAppError } from "../soloapp-client";
@@ -60,15 +62,11 @@ describe("pendencias", () => {
 });
 
 describe("buildImportPayload", () => {
-  it("builds the Solo App payload with digits-only CPF, lowercased email and ISO date", () => {
-    const payload = buildImportPayload(input());
-    expect(payload).toEqual({
-      source: { proClientId: "7", proPlantId: "3" },
-      client: { name: "Egilson Barroso", cpfCnpj: "12345678909", email: "egilson@mail.com", phone: "85999990000" },
-      plant: { name: "Egilson Barroso - 8.7 kWp", installedPowerKw: 8.7, city: "Fortaleza", state: "CE", activatedAt: "2024-02-17" },
-      inverters: [{ provider: "solplanet", providerId: "998", providerPlantId: "998", providerPlantName: "Egilson", nominalPowerKw: 6 }],
-      consumerUnit: { installationNumber: "123456", accountHolder: "Egilson Barroso", distributor: "Enel CE" },
-    });
+  it("builds exactly the payload Solo App's contract test accepts", () => {
+    // Mesma fixture em Solo-App-V.1-TS/src/backend/integration/__tests__/fixtures/pro-import-payload.json,
+    // que o teste de lá passa por ProImportPayloadSchema. Mudou aqui → mude lá.
+    const fixture = JSON.parse(readFileSync(join(__dirname, "fixtures/pro-import-payload.json"), "utf8"));
+    expect(buildImportPayload(input())).toEqual(fixture);
   });
 
   it("sends every confirmed inverter of the plant", () => {
@@ -152,6 +150,14 @@ describe("sendOutcome", () => {
     const out = sendOutcome(result, { clientSoloappId: null });
     expect(out.client).toEqual({ soloappId: "cl_1" });
     expect(out.plant).toMatchObject({ soloappPlantId: "pl_1", plantaCriadaNoSoloApp: true, soloappSyncError: null, enelPasswordEnc: null });
+  });
+
+  it("drops the password after Solo App updated broken Enel credentials", () => {
+    expect(sendOutcome({ ...result, faturapi: "credentials_updated" }, { clientSoloappId: "cl_1" }).plant).toHaveProperty("enelPasswordEnc", null);
+  });
+
+  it("keeps the password when Solo App says a connection already existed (not used)", () => {
+    expect(sendOutcome({ ...result, faturapi: "already_connected" }, { clientSoloappId: "cl_1" }).plant).not.toHaveProperty("enelPasswordEnc");
   });
 
   it("keeps the password to retry when Faturapi failed, and records why", () => {

@@ -6,6 +6,7 @@ import { api, type SoloAppImportResult } from "@/lib/internal-api";
 
 const FATURAPI: Record<SoloAppImportResult["faturapi"], string> = {
   connected: "Enel conectada",
+  credentials_updated: "credenciais Enel atualizadas",
   already_connected: "Enel já estava conectada",
   skipped: "sem login Enel (completar depois)",
   error: "Enel falhou",
