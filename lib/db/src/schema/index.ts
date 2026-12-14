@@ -36,3 +36,4 @@ export * from "./client-intake-invitations";
 export * from "./returns";
 export * from "./contracts";
 export * from "./concessionarias";
+export * from "./migracao";

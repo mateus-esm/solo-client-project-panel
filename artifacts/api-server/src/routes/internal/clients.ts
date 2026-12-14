@@ -10,6 +10,7 @@ import { db } from "@workspace/db";
 import { clientsTable, projectsTable, plantsTable } from "@workspace/db/schema";
 import { eq, asc, sql, and, ne } from "drizzle-orm";
 import { z } from "zod/v4";
+import { publicPlant } from "../../lib/enel-credentials";
 
 const router: IRouter = Router();
 
@@ -81,7 +82,7 @@ router.get("/clients/:id", async (req, res) => {
       .from(plantsTable)
       .where(eq(plantsTable.clientId, id))
       .orderBy(asc(plantsTable.id));
-    res.json({ client, projects, plants });
+    res.json({ client, projects, plants: plants.map(publicPlant) });
   } catch (err) {
     req.log.error({ err }, "Failed to get client");
     res.status(500).json({ message: "Internal server error" });

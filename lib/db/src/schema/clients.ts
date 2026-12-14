@@ -96,6 +96,14 @@ export const plantsTable = pgTable(
   monitoramentoIntegradoSolo: boolean("monitoramento_integrado_solo").notNull().default(false),
   plantaCriadaNoMonitoramento: boolean("planta_criada_no_monitoramento").notNull().default(false),
   plantaCriadaNoSoloApp: boolean("planta_criada_no_solo_app").notNull().default(false),
+    // Sprint 9 — envio ao Solo App. A senha Enel fica cifrada (AES-256-GCM, ENEL_CREDENTIALS_KEY)
+    // só até o envio dar certo; a cópia definitiva fica na Faturapi. Nunca editar pelo PATCH genérico.
+    soloappPlantId: text("soloapp_plant_id"),
+    enelInstallationNumber: text("enel_installation_number"),
+    enelLogin: text("enel_login"),
+    enelPasswordEnc: text("enel_password_enc"),
+    soloappSyncedAt: timestamp("soloapp_synced_at"),
+    soloappSyncError: text("soloapp_sync_error"),
     driveUrl: text("drive_url"),
     observacoes: text("observacoes"),
     createdAt: timestamp("created_at").defaultNow().notNull(),
