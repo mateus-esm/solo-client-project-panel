@@ -60,6 +60,23 @@ describe("selectPlants", () => {
   });
 });
 
+describe("selectPlants: legacy cleanup", () => {
+  it("skips rows whose client or plant name has no letters, like '-", () => {
+    const usinas = parseJestorCsv('Nome,Cliente,Status\n"\'-","\'-",Ativo\n"Ana - 5 kWp","Ana",Ativo');
+    const projetos = parseJestorCsv('Nome,Tipo,"Status do Projeto",Cliente,Usina\n"\'-",,Concluído,"\'-","\'-"');
+    expect(selectPlants(usinas, projetos).map((p) => p.plantName)).toEqual(["Ana - 5 kWp"]);
+  });
+
+  it("keeps the monitoring link and reads the project's kWp column", () => {
+    const usinas = parseJestorCsv('Nome,Cliente,Status,Monitoramento\n"Ana - 5 kWp","Ana",Ativo,https://mon/ana');
+    const projetos = parseJestorCsv('Nome,Tipo,"Status do Projeto",Cliente,Usina,"Potência (kWp)"\n"Bia",,Concluído,"Bia","Bia","6,5"');
+    const [ana, bia] = selectPlants(usinas, projetos);
+    expect(ana.monitoramentoUrl).toBe("https://mon/ana");
+    expect(bia.kwp).toBe(6.5);
+    expect(bia.monitoramentoUrl).toBeNull();
+  });
+});
+
 describe("planImport", () => {
   const jp = (clientName: string, plantName = clientName): JestorPlant => ({
     clientName, plantName, kwp: null, tipo: null, status: "Ativo", dataInicio: null, dataAtivacao: null, driveUrl: null, source: "usina",

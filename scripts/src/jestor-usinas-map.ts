@@ -18,6 +18,7 @@ export type JestorPlant = {
   dataInicio: string | null;
   dataAtivacao: string | null;
   driveUrl: string | null;
+  monitoramentoUrl: string | null;
   source: "usina" | "projeto";
 };
 
@@ -76,7 +77,7 @@ export function selectPlants(usinas: Row[], projetos: Row[]): JestorPlant[] {
     const plantName = u["Nome"];
     const clientName = u["Cliente"] || plantName.replace(/\s*-\s*[\d.,]+\s*kwp?\s*$/i, "");
     const key = normKey(plantName);
-    if (!plantName || seenPlant.has(key)) continue;
+    if (!hasLetters(plantName) || !hasLetters(clientName) || seenPlant.has(key)) continue;
     seenPlant.add(key);
     clientsWithPlant.add(normKey(clientName));
     out.push({
@@ -88,6 +89,7 @@ export function selectPlants(usinas: Row[], projetos: Row[]): JestorPlant[] {
       dataInicio: isoDate(u["Data de Início"]),
       dataAtivacao: isoDate(u["Data de Ativação"]),
       driveUrl: u["Drive"] || null,
+      monitoramentoUrl: u["Monitoramento"] || null,
       source: "usina",
     });
   }
@@ -95,21 +97,22 @@ export function selectPlants(usinas: Row[], projetos: Row[]): JestorPlant[] {
   for (const p of projetos) {
     if (p["Status do Projeto"] !== "Concluído" || !PROJECT_TYPES_WITH_PLANT.has(p["Tipo"] ?? "")) continue;
     const clientName = p["Cliente"] || p["Nome"];
-    if (!clientName || clientsWithPlant.has(normKey(clientName))) continue;
+    if (!hasLetters(clientName) || clientsWithPlant.has(normKey(clientName))) continue;
     const usina = (p["Usina"] ?? "").replace(/^'/, "");
-    const plantName = usina && usina !== "-" ? usina : clientName;
+    const plantName = hasLetters(usina) ? usina : clientName;
     if (seenPlant.has(normKey(plantName))) continue;
     seenPlant.add(normKey(plantName));
     clientsWithPlant.add(normKey(clientName));
     out.push({
       clientName,
       plantName,
-      kwp: kwpFromName(plantName),
+      kwp: num(p["Potência (kWp)"]) ?? kwpFromName(plantName),
       tipo: null,
       status: "Concluído",
       dataInicio: null,
       dataAtivacao: isoDate(p["Data de ativação"]),
       driveUrl: null,
+      monitoramentoUrl: null,
       source: "projeto",
     });
   }
@@ -154,6 +157,11 @@ export function planImport(plants: JestorPlant[], existing: { clients: ExistingC
 /** Chave de comparação: minúsculas, sem acento, espaços colapsados. */
 export function normKey(s: string): string {
   return s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
+}
+
+/** "'-", "-", "" etc. não são nome de gente nem de usina. */
+function hasLetters(s: string | undefined): boolean {
+  return /\p{L}/u.test(s ?? "");
 }
 
 function num(v: string | undefined): number | null {
